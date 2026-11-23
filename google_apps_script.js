@@ -2294,6 +2294,45 @@ function showUpdateScriptModal() {
             </ul>
           </div>
 
+          <!-- KOTAK UPDATE EKSTENSI BROWSER (content.js) -->
+          <div style="background: #eff6ff; border: 1.5px solid #93c5fd; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <div style="font-weight: 700; color: #1e40af; font-size: 13px; display: flex; align-items: center; gap: 6px;">
+                🧩 Update Ekstensi Browser (content.js)
+              </div>
+              <span style="background: #dbeafe; color: #1d4ed8; font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 9999px;">Wajib untuk Deteksi Warna Net Foreign</span>
+            </div>
+
+            <p style="margin: 6px 0 10px 0; font-size: 11.5px; color: #1e3a8a; line-height: 1.4;">
+              Agar browser Anda dapat mendeteksi warna <b>Merah (Jual)</b> dan <b>Hijau (Beli)</b> pada kolom Net Foreign di Stockbit, silakan perbarui file <code>content.js</code> ekstensi Anda:
+            </p>
+
+            <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+              <button onclick="downloadContentJs()" style="flex: 1; background: #2563eb; color: white; border: none; padding: 9px 12px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                ⬇️ Download content.js (Terbaru)
+              </button>
+              <a href="https://github.com/imronade/Stockbit-Screener-Movers-Saver/archive/refs/heads/main.zip" target="_blank" style="flex: 1; background: #475569; color: white; border: none; padding: 9px 12px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none;">
+                📦 Download Ekstensi Lengkap (.zip)
+              </a>
+            </div>
+
+            <div id="toastDlContent" style="display:none; background:#10b981; color:white; padding:6px; font-size:11px; text-align:center; border-radius:4px; margin-bottom:8px; font-weight:600;">
+              ✅ File content.js berhasil didownload!
+            </div>
+
+            <details style="background: #ffffff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 8px 10px; font-size: 11px;">
+              <summary style="cursor: pointer; font-weight: 600; color: #1d4ed8;">
+                📖 Cara Pasang / Timpa File content.js (3 Langkah Mudah)
+              </summary>
+              <ol style="margin: 6px 0 0 0; padding-left: 18px; line-height: 1.6; color: #334155;">
+                <li>Klik tombol biru <b>"⬇️ Download content.js (Terbaru)"</b> di atas (file otomatis terunduh).</li>
+                <li>Buka folder tempat ekstensi Anda berada di komputer, lalu <b>pindahkan dan timpa (replace)</b> file <code>content.js</code> lama dengan file yang baru saja didownload.</li>
+                <li>Buka tab <code>chrome://extensions</code> (atau <code>edge://extensions</code>) di browser, cari kartu <b>Stockbit Screener & Movers Saver</b>, lalu klik ikon <b>Reload (🔄)</b>.</li>
+                <li>Buka tab Stockbit Anda lalu tekan <b>F5</b> (Refresh). Selesai!</li>
+              </ol>
+            </details>
+          </div>
+
           <details style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 12px; font-size:11px; margin-bottom:14px;">
             <summary style="cursor:pointer; font-weight:600; color:#475569;">
               📋 Ingin salin ulang kode? Klik di sini (Opsional untuk Reset / Re-Deploy)
@@ -2337,8 +2376,47 @@ function showUpdateScriptModal() {
             </div>
           </div>
 
+          <!-- KOTAK UPDATE EKSTENSI BROWSER (content.js) -->
+          <div style="background: #eff6ff; border: 1.5px solid #93c5fd; border-radius: 8px; padding: 12px 14px; margin-bottom: 14px;">
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <div style="font-weight: 700; color: #1e40af; font-size: 13px; display: flex; align-items: center; gap: 6px;">
+                🧩 Update Ekstensi Browser (content.js)
+              </div>
+              <span style="background: #dbeafe; color: #1d4ed8; font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 9999px;">Wajib untuk Deteksi Warna Net Foreign</span>
+            </div>
+
+            <p style="margin: 6px 0 10px 0; font-size: 11.5px; color: #1e3a8a; line-height: 1.4;">
+              Agar browser Anda dapat mendeteksi warna <b>Merah (Jual)</b> dan <b>Hijau (Beli)</b> pada kolom Net Foreign di Stockbit, silakan perbarui file <code>content.js</code> ekstensi Anda:
+            </p>
+
+            <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+              <button onclick="downloadContentJs()" style="flex: 1; background: #2563eb; color: white; border: none; padding: 9px 12px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                ⬇️ Download content.js (Terbaru)
+              </button>
+              <a href="https://github.com/imronade/Stockbit-Screener-Movers-Saver/archive/refs/heads/main.zip" target="_blank" style="flex: 1; background: #475569; color: white; border: none; padding: 9px 12px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none;">
+                📦 Download Ekstensi Lengkap (.zip)
+              </a>
+            </div>
+
+            <div id="toastDlContent2" style="display:none; background:#10b981; color:white; padding:6px; font-size:11px; text-align:center; border-radius:4px; margin-bottom:8px; font-weight:600;">
+              ✅ File content.js berhasil didownload!
+            </div>
+
+            <details style="background: #ffffff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 8px 10px; font-size: 11px;">
+              <summary style="cursor: pointer; font-weight: 600; color: #1d4ed8;">
+                📖 Cara Pasang / Timpa File content.js (3 Langkah Mudah)
+              </summary>
+              <ol style="margin: 6px 0 0 0; padding-left: 18px; line-height: 1.6; color: #334155;">
+                <li>Klik tombol biru <b>"⬇️ Download content.js (Terbaru)"</b> di atas (file otomatis terunduh).</li>
+                <li>Buka folder tempat ekstensi Anda berada di komputer, lalu <b>pindahkan dan timpa (replace)</b> file <code>content.js</code> lama dengan file yang baru saja didownload.</li>
+                <li>Buka tab <code>chrome://extensions</code> (atau <code>edge://extensions</code>) di browser, cari kartu <b>Stockbit Screener & Movers Saver</b>, lalu klik ikon <b>Reload (🔄)</b>.</li>
+                <li>Buka tab Stockbit Anda lalu tekan <b>F5</b> (Refresh). Selesai!</li>
+              </ol>
+            </details>
+          </div>
+
           <div class="steps-box">
-            <div style="font-weight: 700; color: #0f172a; margin-bottom: 6px;">Langkah Update 2 Menit:</div>
+            <div style="font-weight: 700; color: #0f172a; margin-bottom: 6px;">Langkah Update Script Google Sheets:</div>
             <ol>
               <li>Klik tombol hijau <strong>"📋 Salin Kode Terbaru (v${githubVersion})"</strong> di bawah.</li>
               <li>Di Google Sheets, buka <strong>Ekstensi (Extensions)</strong> &gt; <strong>Apps Script</strong>.</li>
@@ -2389,14 +2467,45 @@ function showUpdateScriptModal() {
               btn.innerHTML = "${isUpToDate ? `📋 Salin Ulang Kode (v${githubVersion})` : `📋 Salin Seluruh Kode Terbaru (v${githubVersion})`}";
             }, 3000);
           }
+
+          function downloadContentJs() {
+            var url = "https://raw.githubusercontent.com/imronade/Stockbit-Screener-Movers-Saver/main/content.js";
+            fetch(url)
+              .then(function(res) {
+                if (!res.ok) throw new Error("HTTP error " + res.status);
+                return res.blob();
+              })
+              .then(function(blob) {
+                var a = document.createElement("a");
+                var blobUrl = window.URL.createObjectURL(blob);
+                a.style.display = "none";
+                a.href = blobUrl;
+                a.download = "content.js";
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(blobUrl);
+                var toast1 = document.getElementById("toastDlContent");
+                var toast2 = document.getElementById("toastDlContent2");
+                if (toast1) toast1.style.display = "block";
+                if (toast2) toast2.style.display = "block";
+                setTimeout(function() {
+                  if (toast1) toast1.style.display = "none";
+                  if (toast2) toast2.style.display = "none";
+                }, 3500);
+              })
+              .catch(function() {
+                window.open(url, "_blank");
+              });
+          }
         </script>
       </body>
     </html>
   `;
 
   const htmlOutput = HtmlService.createHtmlOutput(htmlContent)
-    .setWidth(540)
-    .setHeight(isUpToDate ? 470 : 540);
+    .setWidth(560)
+    .setHeight(isUpToDate ? 590 : 660);
   ui.showModalDialog(htmlOutput, "Update Script Stockbit");
 }
 

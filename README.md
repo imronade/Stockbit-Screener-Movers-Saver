@@ -66,6 +66,11 @@ Ekstensi browser terpadu untuk **Google Chrome**, **Microsoft Edge**, **Brave Br
     * **Warna Hijau (Foreign Beli / Net Foreign Buy):** Otomatis ditulis secara normal **`value`** tanpa tanda kurung, misalnya **`100`** atau **`15.2 B`**.
     * **Kategori Baku:** Kategori *Net Foreign Sell* tetap 100% menggunakan format tanda kurung `(...)`, dan *Net Foreign Buy* normal tanpa kurung.
   * Berlaku untuk proses scraping, ekspor file Excel (`.xlsx`), webhook sinkronisasi Google Sheets (`doPost`), serta auto-normalisasi data riwayat negatif di `movers_records`.
+* **Fitur 1-Klik Download & Panduan Update `content.js` di Modal Update Script Google Sheets:**
+  * Pada dialog toolbar Google Sheets **`🚀 Stockbit Tools` > `🔄 Update Script`**, kini ditambahkan panel **🧩 Update Ekstensi Browser (content.js)**:
+    * **Tombol 1-Klik Download `content.js`:** Mengunduh file `content.js` versi terbaru langsung dari GitHub ke folder Downloads browser pengguna secara instan.
+    * **Tombol Download Ekstensi Lengkap (.zip):** Opsi alternatif untuk mengunduh keseluruhan bundle ekstensi terbaru.
+    * **Panduan 3 Langkah Mudah:** Petunjuk jelas dan praktis bagi pengguna untuk menimpa file `content.js` lama di folder ekstensi lokal dan me-reload ekstensi di `chrome://extensions` atau `edge://extensions`.
 
 ### 📌 Versi 1.3.8
 * **Format Nilai Negatif Parentheses `(...)` pada Kolom Net Foreign untuk Kategori Net Foreign Sell:**
