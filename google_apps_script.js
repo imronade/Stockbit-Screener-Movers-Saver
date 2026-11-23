@@ -29,7 +29,7 @@
 // =========================================================================================
 // KONFIGURASI VERSI SCRIPT
 // =========================================================================================
-const SCRIPT_VERSION = "1.3.8";
+const SCRIPT_VERSION = "1.3.9";
 
 /**
  * Menu Kustom di Google Sheets saat file dibuka
@@ -141,11 +141,21 @@ function doPost(e) {
 
       const rows = records.map(r => {
         let netForeignVal = r.netForeign;
-        const kat = String(r.kategori || "").trim().toLowerCase();
-        if (kat === "net foreign sell" && netForeignVal && netForeignVal !== "-") {
-          const cleanVal = String(netForeignVal).replace(/^[-\s()]+|[()\s]+$/g, '').trim();
-          if (cleanVal) {
-            netForeignVal = `(${cleanVal})`;
+        if (netForeignVal && netForeignVal !== "-") {
+          const strNf = String(netForeignVal).trim();
+          const kat = String(r.kategori || "").trim().toLowerCase();
+          // Jika kategori Net Foreign Sell, atau diawali minus/kurung -> format kurung (cleanVal)
+          if (kat === "net foreign sell" || strNf.startsWith("-") || strNf.startsWith("(")) {
+            const cleanVal = strNf.replace(/^[-\s()+]+|[()+\s]+$/g, '').trim();
+            if (cleanVal) {
+              netForeignVal = `(${cleanVal})`;
+            }
+          } else {
+            // Nilai positif / Net Foreign Buy / Green
+            const cleanVal = strNf.replace(/^[-\s()+]+|[()+\s]+$/g, '').trim();
+            if (cleanVal) {
+              netForeignVal = cleanVal;
+            }
           }
         }
         return [
@@ -835,6 +845,12 @@ function formatExistingNetForeignSellParentheses() {
     const kat = String(data[i][0] || "").trim().toLowerCase();
     let nf = String(data[i][8] || "").trim();
     if (kat === "net foreign sell" && nf && nf !== "-" && !nf.startsWith("(")) {
+      const cleanVal = nf.replace(/^[-\s()]+|[()\s]+$/g, '').trim();
+      if (cleanVal) {
+        data[i][8] = `(${cleanVal})`;
+        changed = true;
+      }
+    } else if (nf && nf !== "-" && nf.startsWith("-")) {
       const cleanVal = nf.replace(/^[-\s()]+|[()\s]+$/g, '').trim();
       if (cleanVal) {
         data[i][8] = `(${cleanVal})`;
@@ -2272,10 +2288,9 @@ function showUpdateScriptModal() {
           <div class="features-box">
             <div style="font-weight: 700; color: #0f172a; margin-bottom: 6px;">✨ Perbaikan & Pembaruan Terkini (v${currentVer}):</div>
             <ul style="margin: 0; padding-left: 18px; line-height: 1.6;">
-              <li><b>Tabel Irisan Ketiga (Movers & Screener):</b> Tabel cerdas baru di bawah Calendar View yang otomatis merekap emiten yang masuk Movers (Kiri) SEKALIGUS lolos Screener (Kanan), lengkap dengan total hari kemunculan, daftar tanggal, kategori Movers, dan screener/bintang ⭐.</li>
-              <li><b>Format Parentheses '()' Net Foreign Sell:</b> Nilai Net Foreign pada kategori Net Foreign Sell otomatis diformat dengan tanda kurung misal <b>(100)</b> untuk menegaskan posisi jual bersih (negatif) baik saat sync data baru maupun data riwayat lama.</li>
-              <li><b>Menu 🛠️ Koreksi Tanggal Records:</b> Alat bantu 1-klik untuk memeriksa dan mengoreksi tanggal transaksi di sheet records secara instan.</li>
-              <li><b>Sinkronisasi Pra-Buka Bursa (09.00 WIB) & Akhir Pekan:</b> Jam bursa sebelum 09.00 WIB otomatis dicatat sebagai data penutupan hari bursa sebelumnya, dan akhir pekan dicatat ke hari penutupan Jumat.</li>
+              <li><b>Deteksi Warna Net Foreign Otomatis (Merah = Jual, Hijau = Beli):</b> Pada seluruh kategori Movers (Top Loser, Top Gainer, Top Value, Top Volume, Top Frequency), jika kolom Net Foreign berwarna merah (foreign jualan) otomatis ditulis dengan tanda kurung <b>(value)</b>, sedangkan jika berwarna hijau (foreign buy) ditulis normal tanpa tanda kurung.</li>
+              <li><b>Tabel Irisan Ketiga (Movers & Screener):</b> Tabel cerdas di bawah Calendar View yang merekap emiten yang masuk Movers (Kiri) SEKALIGUS lolos Screener (Kanan), lengkap dengan total hari kemunculan, daftar tanggal, kategori Movers, dan screener/bintang ⭐.</li>
+              <li><b>Normalisasi Data Riwayat:</b> Seluruh data negatif pada kolom Net Foreign di sheet movers_records otomatis diformat seragam.</li>
             </ul>
           </div>
 

@@ -596,6 +596,103 @@
       'SYMBOL', 'PRICE', 'CHANGE', 'VALUE', 'VOLUME', 'FREQ', 'LAST', 'MORE'
     ]);
 
+    function isElementRed(el) {
+      if (!el) return false;
+      try {
+        let cur = el;
+        for (let depth = 0; depth < 4; depth++) {
+          if (!cur || cur === document.body) break;
+
+          const compColor = window.getComputedStyle(cur).color || '';
+          const m = compColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+          if (m) {
+            const r = parseInt(m[1], 10);
+            const g = parseInt(m[2], 10);
+            const b = parseInt(m[3], 10);
+            // Merah: Komponen Red dominan secara signifikan
+            if (r > 120 && r > g * 1.25 && r > b * 1.25) {
+              return true;
+            }
+          }
+
+          const cls = String(cur.className || '').toLowerCase();
+          if (
+            /\b(red|danger|loss|negative|down|sell)\b/.test(cls) ||
+            cls.includes('text-red') ||
+            cls.includes('color-red') ||
+            cls.includes('text-danger') ||
+            cls.includes('is-down') ||
+            cls.includes('is-negative')
+          ) {
+            return true;
+          }
+
+          const inlineStyle = (cur.getAttribute('style') || '').toLowerCase();
+          if (
+            inlineStyle.includes('red') ||
+            inlineStyle.includes('#ef') ||
+            inlineStyle.includes('#dc') ||
+            inlineStyle.includes('#eb') ||
+            inlineStyle.includes('#ea') ||
+            inlineStyle.includes('#e5')
+          ) {
+            return true;
+          }
+
+          cur = cur.parentElement;
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    function isElementGreen(el) {
+      if (!el) return false;
+      try {
+        let cur = el;
+        for (let depth = 0; depth < 4; depth++) {
+          if (!cur || cur === document.body) break;
+
+          const compColor = window.getComputedStyle(cur).color || '';
+          const m = compColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+          if (m) {
+            const r = parseInt(m[1], 10);
+            const g = parseInt(m[2], 10);
+            const b = parseInt(m[3], 10);
+            // Hijau: Komponen Green dominan secara signifikan
+            if (g > 100 && g > r * 1.15) {
+              return true;
+            }
+          }
+
+          const cls = String(cur.className || '').toLowerCase();
+          if (
+            /\b(green|success|gain|positive|up|buy)\b/.test(cls) ||
+            cls.includes('text-green') ||
+            cls.includes('color-green') ||
+            cls.includes('text-success') ||
+            cls.includes('is-up') ||
+            cls.includes('is-positive')
+          ) {
+            return true;
+          }
+
+          const inlineStyle = (cur.getAttribute('style') || '').toLowerCase();
+          if (
+            inlineStyle.includes('green') ||
+            inlineStyle.includes('#00875a') ||
+            inlineStyle.includes('#10b981') ||
+            inlineStyle.includes('#22c55e') ||
+            inlineStyle.includes('#16a34a')
+          ) {
+            return true;
+          }
+
+          cur = cur.parentElement;
+        }
+      } catch (_) {}
+      return false;
+    }
+
     function scanVisibleRows() {
       const allPanelElements = Array.from(panel.querySelectorAll('*')).filter((el) => {
         const r = el.getBoundingClientRect();
@@ -663,12 +760,21 @@
           .map((t) => t.trim())
           .filter((t) => t.length > 0 && t !== symbol && !excludeTexts.has(t.toUpperCase()));
 
-        const leafTokens = Array.from(matchedRow.querySelectorAll('*'))
+        const leafElements = Array.from(matchedRow.querySelectorAll('*'))
           .filter((e) => e.children.length === 0 && e.textContent && e.textContent.trim().length > 0)
-          .map((e) => e.textContent.trim())
-          .filter((t) => t !== symbol && !excludeTexts.has(t.toUpperCase()));
+          .filter((e) => e.textContent.trim() !== symbol && !excludeTexts.has(e.textContent.trim().toUpperCase()));
 
-        let tokens = leafTokens.length > rawTokens.length ? leafTokens : rawTokens;
+        const leafItems = leafElements.map((e) => ({ text: e.textContent.trim(), el: e }));
+
+        let tokenItems = [];
+        if (leafItems.length >= rawTokens.length) {
+          tokenItems = leafItems;
+        } else {
+          tokenItems = rawTokens.map((tok) => {
+            const found = leafItems.find((item) => item.text === tok || item.text.includes(tok));
+            return { text: tok, el: found ? found.el : null };
+          });
+        }
 
         let price = '-';
         let idxPoints = '-';
@@ -677,121 +783,163 @@
         let volume = '-';
         let freq = '-';
         let netForeign = '-';
+        let netForeignEl = null;
 
-        const cleanTokens = [];
-        for (const tok of tokens) {
-          const combo = tok.match(/^([0-9.,]+)\s*\(([-+]?[0-9.,]+%)\)$/);
+        const cleanTokenItems = [];
+        for (const item of tokenItems) {
+          const combo = item.text.match(/^([0-9.,]+)\s*\(([-+]?[0-9.,]+%)\)$/);
           if (combo) {
-            cleanTokens.push(combo[1]);
-            cleanTokens.push(combo[2]);
+            cleanTokenItems.push({ text: combo[1], el: item.el });
+            cleanTokenItems.push({ text: combo[2], el: item.el });
             continue;
           }
-          const combo2 = tok.match(/^([0-9.,]+)\s*([-+][0-9.,]+%)$/);
+          const combo2 = item.text.match(/^([0-9.,]+)\s*([-+][0-9.,]+%)$/);
           if (combo2) {
-            cleanTokens.push(combo2[1]);
-            cleanTokens.push(combo2[2]);
+            cleanTokenItems.push({ text: combo2[1], el: item.el });
+            cleanTokenItems.push({ text: combo2[2], el: item.el });
             continue;
           }
-          cleanTokens.push(tok);
+          cleanTokenItems.push(item);
         }
 
-        const kmbTokens = [];
-        const pctTokens = [];
-        const numTokens = [];
-        const signTokens = [];
+        const kmbItems = [];
+        const pctItems = [];
+        const numItems = [];
+        const signItems = [];
 
-        for (const tok of cleanTokens) {
+        for (const item of cleanTokenItems) {
+          const tok = item.text;
           if (/^[+-]?[0-9.,]+[BKM]$/i.test(tok)) {
-            kmbTokens.push(tok);
+            kmbItems.push(item);
           } else if (tok.includes('%')) {
-            pctTokens.push(tok.replace(/[()]/g, ''));
+            pctItems.push({ text: tok.replace(/[()]/g, ''), el: item.el });
           } else if (/^[+-][0-9.,]+$/.test(tok)) {
-            signTokens.push(tok);
+            signItems.push(item);
           } else if (/^[0-9.,]+$/.test(tok)) {
-            numTokens.push(tok);
+            numItems.push(item);
           }
         }
 
-        if (numTokens.length > 0) {
-          price = numTokens[0];
+        if (numItems.length > 0) {
+          price = numItems[0].text;
         }
 
         if (activeTab === 'Top Gainer' || activeTab === 'Top Loser') {
-          if (signTokens.length > 0) idxPoints = signTokens[0];
-          if (pctTokens.length >= 2) {
-            idxMov = pctTokens[1];
-          } else if (pctTokens.length === 1) {
-            const p0 = pctTokens[0] || '';
+          if (signItems.length > 0) idxPoints = signItems[0].text;
+          if (pctItems.length >= 2) {
+            idxMov = pctItems[1].text;
+          } else if (pctItems.length === 1) {
+            const p0 = pctItems[0].text || '';
             if (p0.startsWith('+') || p0.startsWith('-')) idxMov = p0;
           }
 
-          if (kmbTokens.length >= 4) {
-            value = kmbTokens[0];
-            volume = kmbTokens[1];
-            freq = kmbTokens[2];
-            netForeign = kmbTokens[3];
-          } else if (kmbTokens.length === 3) {
-            value = kmbTokens[0];
-            volume = kmbTokens[1];
-            freq = kmbTokens[2];
-          } else if (kmbTokens.length === 2) {
-            value = kmbTokens[0];
-            volume = kmbTokens[1];
-            if (numTokens.length > 1) freq = numTokens[1];
-          } else if (kmbTokens.length === 1) {
-            value = kmbTokens[0];
+          if (kmbItems.length >= 4) {
+            value = kmbItems[0].text;
+            volume = kmbItems[1].text;
+            freq = kmbItems[2].text;
+            netForeign = kmbItems[3].text;
+            netForeignEl = kmbItems[3].el;
+          } else if (kmbItems.length === 3) {
+            value = kmbItems[0].text;
+            volume = kmbItems[1].text;
+            freq = kmbItems[2].text;
+          } else if (kmbItems.length === 2) {
+            value = kmbItems[0].text;
+            volume = kmbItems[1].text;
+            if (numItems.length > 1) freq = numItems[1].text;
+          } else if (kmbItems.length === 1) {
+            value = kmbItems[0].text;
           }
         } else if (activeTab === 'Top Value') {
-          if (kmbTokens.length >= 4) {
-            value = kmbTokens[0];
-            volume = kmbTokens[1];
-            freq = kmbTokens[2];
-            netForeign = kmbTokens[3];
-          } else if (kmbTokens.length === 3) {
-            value = kmbTokens[0];
-            volume = kmbTokens[1];
-            freq = kmbTokens[2];
+          if (kmbItems.length >= 4) {
+            value = kmbItems[0].text;
+            volume = kmbItems[1].text;
+            freq = kmbItems[2].text;
+            netForeign = kmbItems[3].text;
+            netForeignEl = kmbItems[3].el;
+          } else if (kmbItems.length === 3) {
+            value = kmbItems[0].text;
+            volume = kmbItems[1].text;
+            freq = kmbItems[2].text;
           }
         } else if (activeTab === 'Top Volume') {
-          if (kmbTokens.length >= 4) {
-            volume = kmbTokens[0];
-            value = kmbTokens[1];
-            freq = kmbTokens[2];
-            netForeign = kmbTokens[3];
-          } else if (kmbTokens.length === 3) {
-            volume = kmbTokens[0];
-            value = kmbTokens[1];
-            freq = kmbTokens[2];
+          if (kmbItems.length >= 4) {
+            volume = kmbItems[0].text;
+            value = kmbItems[1].text;
+            freq = kmbItems[2].text;
+            netForeign = kmbItems[3].text;
+            netForeignEl = kmbItems[3].el;
+          } else if (kmbItems.length === 3) {
+            volume = kmbItems[0].text;
+            value = kmbItems[1].text;
+            freq = kmbItems[2].text;
           }
         } else if (activeTab === 'Top Frequency') {
-          if (kmbTokens.length >= 4) {
-            freq = kmbTokens[0];
-            value = kmbTokens[1];
-            volume = kmbTokens[2];
-            netForeign = kmbTokens[3];
-          } else if (kmbTokens.length === 3) {
-            freq = kmbTokens[0];
-            value = kmbTokens[1];
-            volume = kmbTokens[2];
+          if (kmbItems.length >= 4) {
+            freq = kmbItems[0].text;
+            value = kmbItems[1].text;
+            volume = kmbItems[2].text;
+            netForeign = kmbItems[3].text;
+            netForeignEl = kmbItems[3].el;
+          } else if (kmbItems.length === 3) {
+            freq = kmbItems[0].text;
+            value = kmbItems[1].text;
+            volume = kmbItems[2].text;
           }
         } else if (activeTab === 'Net Foreign Buy' || activeTab === 'Net Foreign Sell') {
-          if (kmbTokens.length >= 4) {
-            netForeign = kmbTokens[0];
-            value = kmbTokens[1];
-            volume = kmbTokens[2];
-            freq = kmbTokens[3];
-          } else if (kmbTokens.length === 3) {
-            netForeign = kmbTokens[0];
-            value = kmbTokens[1];
-            volume = kmbTokens[2];
+          if (kmbItems.length >= 4) {
+            netForeign = kmbItems[0].text;
+            netForeignEl = kmbItems[0].el;
+            value = kmbItems[1].text;
+            volume = kmbItems[2].text;
+            freq = kmbItems[3].text;
+          } else if (kmbItems.length === 3) {
+            netForeign = kmbItems[0].text;
+            netForeignEl = kmbItems[0].el;
+            value = kmbItems[1].text;
+            volume = kmbItems[2].text;
+          }
+        }
+
+        // Format kolom Net Foreign:
+        // Merah = Foreign Jual -> (value)
+        // Hijau = Foreign Beli -> value tanpa tanda kurung
+        if (netForeign && netForeign !== '-') {
+          const rawNf = String(netForeign).trim();
+          const cleanVal = rawNf.replace(/^[-\s()+]+|[()+\s]+$/g, '').trim();
+
+          let isForeignSell = false;
+
+          if (activeTab === 'Net Foreign Sell') {
+            isForeignSell = true;
+          } else if (activeTab === 'Net Foreign Buy') {
+            isForeignSell = false;
+          } else {
+            // Berlaku untuk Top Gainer, Top Loser, Top Value, Top Volume, Top Frequency
+            if (rawNf.startsWith('-') || rawNf.startsWith('(')) {
+              isForeignSell = true;
+            } else if (rawNf.startsWith('+')) {
+              isForeignSell = false;
+            } else {
+              // Deteksi warna DOM (Merah = Sell, Hijau = Buy)
+              if (isElementRed(netForeignEl)) {
+                isForeignSell = true;
+              } else if (isElementGreen(netForeignEl)) {
+                isForeignSell = false;
+              } else {
+                // Fallback cari elemen yang memuat angka cleanVal pada matchedRow
+                const fallbackEl = Array.from(matchedRow.querySelectorAll('*')).find(
+                  (e) => e.children.length === 0 && e.textContent && e.textContent.trim().includes(cleanVal)
+                );
+                if (fallbackEl && isElementRed(fallbackEl)) {
+                  isForeignSell = true;
+                }
+              }
+            }
           }
 
-          // Format kolom Net Foreign pada kategori Net Foreign Sell dengan tanda kurung () untuk menandakan nilai negatif/jualan
-          if (activeTab === 'Net Foreign Sell' && netForeign && netForeign !== '-') {
-            const cleanVal = netForeign.replace(/^[-\s()]+|[()\s]+$/g, '').trim();
-            if (cleanVal) {
-              netForeign = `(${cleanVal})`;
-            }
+          if (cleanVal) {
+            netForeign = isForeignSell ? `(${cleanVal})` : cleanVal;
           }
         }
 

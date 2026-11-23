@@ -59,7 +59,15 @@ Ekstensi browser terpadu untuk **Google Chrome**, **Microsoft Edge**, **Brave Br
 
 ## 🔄 Catatan Rilis & Fitur Terbaru (Changelog)
 
-### 📌 Versi 1.3.8 (Terbaru)
+### 📌 Versi 1.3.9 (Terbaru)
+* **Deteksi Warna Net Foreign Otomatis Lintas Seluruh Kategori Movers (Merah = Jual, Hijau = Beli):**
+  * Fitur deteksi cerdas pada ekstensi browser (`content.js`) kini mendeteksi warna teks kolom *Net Foreign* di semua kategori Movers (**Top Loser**, **Top Gainer**, **Top Value**, **Top Volume**, **Top Frequency**):
+    * **Warna Merah (Foreign Jualan / Net Foreign Sell):** Otomatis diformat dan ditulis menggunakan tanda kurung **`(value)`**, misalnya **`(100)`** atau **`(15.2 B)`** sebagai representasi angka negatif.
+    * **Warna Hijau (Foreign Beli / Net Foreign Buy):** Otomatis ditulis secara normal **`value`** tanpa tanda kurung, misalnya **`100`** atau **`15.2 B`**.
+    * **Kategori Baku:** Kategori *Net Foreign Sell* tetap 100% menggunakan format tanda kurung `(...)`, dan *Net Foreign Buy* normal tanpa kurung.
+  * Berlaku untuk proses scraping, ekspor file Excel (`.xlsx`), webhook sinkronisasi Google Sheets (`doPost`), serta auto-normalisasi data riwayat negatif di `movers_records`.
+
+### 📌 Versi 1.3.8
 * **Format Nilai Negatif Parentheses `(...)` pada Kolom Net Foreign untuk Kategori Net Foreign Sell:**
   * Pada kategori **Net Foreign Sell** di fitur Movers, nilai pada kolom *Net Foreign* kini secara baku otomatis dibungkus tanda kurung `(...)` untuk merepresentasikan angka negatif / arus jual asing (contoh: nilai `100` ditulis menjadi **`(100)`**, `15.2 B` ditulis menjadi **`(15.2 B)`**).
   * Berlaku menyeluruh saat scraping di ekstensi browser (`content.js`), ekspor file Excel lokal, penerimaan data webhook Google Apps Script (`doPost`), serta otomatis menormalisasi data riwayat lama di sheet `movers_records` via `formatExistingNetForeignSellParentheses`.
