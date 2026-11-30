@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Stockbit Screener, Movers & BSJP Saver</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --primary: #10b981;
+      --primary-hover: #059669;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --border: #334155;
+      --accent: #3b82f6;
+      --amber: #f59e0b;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+    body {
+      width: 330px;
+      background: var(--bg);
+      color: var(--text-main);
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header img {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+    }
+    .header-text h1 {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #38bdf8;
+    }
+    .header-text p {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .notice-banner {
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      color: #fcd34d;
+      border-radius: 7px;
+      padding: 8px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .criteria-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .criteria-list {
+      list-style: none;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .criteria-list li {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .badge-green {
+      background: rgba(16, 185, 129, 0.2);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.4);
+    }
+    .badge-blue {
+      background: rgba(59, 130, 246, 0.2);
+      color: #60a5fa;
+      border: 1px solid rgba(59, 130, 246, 0.4);
+    }
+    .badge-amber {
+      background: rgba(245, 158, 11, 0.2);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+    .rec-note {
+      margin-top: 9px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      font-size: 11px;
+      color: #cbd5e1;
+    }
+    .btn {
+      width: 100%;
+      padding: 10px;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.2s, transform 0.1s;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #ffffff;
+    }
+    .btn-primary:hover {
+      background: var(--primary-hover);
+    }
+    .btn-primary:active {
+      transform: scale(0.98);
+    }
+    .btn-link {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--border);
+      margin-top: 8px;
+    }
+    .btn-link:hover {
+      background: rgba(59, 130, 246, 0.1);
+      border-color: var(--accent);
+    }
+    .status-msg {
+      margin-top: 10px;
+      font-size: 11px;
+      text-align: center;
+      color: var(--text-muted);
+      min-height: 16px;
+    }
+    .footer {
+      margin-top: 12px;
+      text-align: center;
+      font-size: 10px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <img src="icons/icon-48.png" alt="Logo">
+    <div class="header-text">
+      <h1>Screener, Movers & BSJP</h1>
+      <p>Irisan Top Gainer x Vol x Freq + Sync Sheets</p>
+    </div>
+  </div>
+
+  <div class="notice-banner">
+    <span>⏰</span>
+    <span>Notice: Efektif di-run jam 15.25 - 15.30 WIB</span>
+  </div>
+
+  <div class="card">
+    <div class="criteria-title">🎯 Logika Screening BSJP:</div>
+    <ul class="criteria-list">
+      <li>
+        <span class="badge badge-green">1</span>
+        <span>Top Gainer: Kenaikan <strong>&gt; 7.0%</strong></span>
+      </li>
+      <li>
+        <span class="badge badge-blue">2</span>
+        <span>Top Volume: <strong>20 Teratas</strong></span>
+      </li>
+      <li>
+        <span class="badge badge-amber">3</span>
+        <span>Top Freq: <strong>20 Teratas</strong></span>
+      </li>
+    </ul>
+    <div class="rec-note">
+      💡 Rekomendasi Ambil 3 saham max 5
+    </div>
+  </div>
+
+  <button id="btn-scan" class="btn btn-primary">
+    <span>⚡ Scan BSJP & Tampilkan Pop-up</span>
+  </button>
+
+  <button id="btn-open-stockbit" class="btn btn-link" style="display: none;">
+    <span>🌐 Buka Stockbit.com</span>
+  </button>
+
+  <div id="status" class="status-msg">Siap melakukan screening.</div>
+
+  <div class="footer">
+    Analisa chart & orderbook sebelum entry buy!
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

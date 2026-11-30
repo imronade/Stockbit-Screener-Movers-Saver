@@ -29,7 +29,7 @@
 // =========================================================================================
 // KONFIGURASI VERSI SCRIPT
 // =========================================================================================
-const SCRIPT_VERSION = "1.3.9";
+const SCRIPT_VERSION = "1.4.0";
 
 /**
  * Menu Kustom di Google Sheets saat file dibuka
@@ -311,7 +311,68 @@ function doPost(e) {
       })).setMimeType(ContentService.MimeType.JSON);
     }
 
-    return ContentService.createTextOutput(JSON.stringify({ status: "warning", message: "Payload tidak dikenali sebagai Screener maupun Movers." }))
+    // -----------------------------------------------------------------------
+    // C. JALUR BSJP SCREENER (bsjp_records)
+    // -----------------------------------------------------------------------
+    if (payload.type === "bsjp" || payload.action === "appendBsjp" || payload.candidates) {
+      const candidates = payload.candidates || [];
+      if (candidates.length === 0) {
+        return ContentService.createTextOutput(JSON.stringify({ status: "warning", message: "Data kandidat BSJP kosong." }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+
+      let dateStr = payload.date;
+      if (!dateStr) {
+        const now = new Date();
+        const hourWIB = parseInt(Utilities.formatDate(now, "Asia/Jakarta", "HH"), 10);
+        const dayWIB = parseInt(Utilities.formatDate(now, "Asia/Jakarta", "u"), 10);
+        let target = new Date(now.getTime());
+        if (dayWIB === 6) {
+          target.setDate(target.getDate() - 1);
+        } else if (dayWIB === 7) {
+          target.setDate(target.getDate() - 2);
+        } else if (hourWIB < 9) {
+          if (dayWIB === 1) target.setDate(target.getDate() - 3);
+          else target.setDate(target.getDate() - 1);
+        }
+        dateStr = Utilities.formatDate(target, "Asia/Jakarta", "yyyy-MM-dd");
+      }
+
+      const dayStr = getIndonesianDay(dateStr);
+      const scanTime = payload.timestamp || Utilities.formatDate(new Date(), "Asia/Jakarta", "HH:mm:ss");
+      const wsBsjp = ensureBsjpRecordsSheet(ss);
+
+      const lastRow = wsBsjp.getLastRow();
+      let nextNo = lastRow > 1 ? (Number(wsBsjp.getRange(lastRow, 1).getValue()) || 0) + 1 : 1;
+
+      const appendRows = candidates.map(c => [
+        nextNo++,
+        dateStr,
+        dayStr,
+        scanTime,
+        c.symbol || "",
+        c.price || "-",
+        c.changeRaw || "-",
+        c.gainerRank !== undefined ? c.gainerRank : "-",
+        c.volRank !== undefined ? c.volRank : "-",
+        c.volValue || "-",
+        c.freqRank !== undefined ? c.freqRank : "-",
+        c.freqValue || "-",
+        c.valAmount || "-",
+        c.netForeign || "-",
+        c.inTopValue ? "YA" : "TIDAK"
+      ]);
+
+      wsBsjp.getRange(lastRow + 1, 1, appendRows.length, appendRows[0].length).setValues(appendRows);
+
+      return ContentService.createTextOutput(JSON.stringify({
+        status: "success",
+        count: appendRows.length,
+        message: `Berhasil menyimpan ${appendRows.length} kandidat BSJP ke sheet bsjp_records!`
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService.createTextOutput(JSON.stringify({ status: "warning", message: "Payload tidak dikenali sebagai Screener, Movers, maupun BSJP." }))
       .setMimeType(ContentService.MimeType.JSON);
 
   } catch (err) {
@@ -522,7 +583,10 @@ function setupTemplateViews() {
     wsScreenerRec.setFrozenRows(1);
   }
 
-  // 7. Sheet: setting_kategori
+  // 7. Sheet: bsjp_records (sebelum setting_kategori)
+  ensureBsjpRecordsSheet(ss);
+
+  // 8. Sheet: setting_kategori
   let wsKat = getSheetCaseInsensitive(ss, "setting_kategori");
   if (!wsKat) wsKat = ss.insertSheet("setting_kategori");
   if (wsKat.getLastRow() === 0) {
@@ -559,6 +623,56 @@ function setupTemplateViews() {
 }
 
 /**
+ * Memastikan sheet 'bsjp_records' ada dengan header baku,
+ * dan diposisikan sebelum sheet 'setting_kategori'.
+ */
+function ensureBsjpRecordsSheet(ss) {
+  let wsBsjp = getSheetCaseInsensitive(ss, "bsjp_records");
+  if (!wsBsjp) {
+    const wsKat = getSheetCaseInsensitive(ss, "setting_kategori");
+    if (wsKat) {
+      const katIdx = wsKat.getIndex() - 1; // 0-based index tepat sebelum setting_kategori
+      wsBsjp = ss.insertSheet("bsjp_records", Math.max(0, katIdx));
+    } else {
+      wsBsjp = ss.insertSheet("bsjp_records");
+    }
+  }
+  if (wsBsjp.getLastRow() === 0) {
+    const bsjpHeaders = [[
+      "No",
+      "Tanggal",
+      "Hari",
+      "Waktu Scan (WIB)",
+      "Emiten",
+      "Harga",
+      "Kenaikan (%)",
+      "Rank Gainer",
+      "Rank Vol",
+      "Volume",
+      "Rank Freq",
+      "Freq",
+      "Value",
+      "Net Foreign",
+      "Top Value?"
+    ]];
+    wsBsjp.getRange("A1:O1").setValues(bsjpHeaders)
+      .setFontWeight("bold")
+      .setBackground("#059669")
+      .setFontColor("#ffffff")
+      .setHorizontalAlignment("center");
+    wsBsjp.setFrozenRows(1);
+    wsBsjp.setColumnWidth(1, 50);
+    wsBsjp.setColumnWidth(2, 105);
+    wsBsjp.setColumnWidth(3, 85);
+    wsBsjp.setColumnWidth(4, 125);
+    wsBsjp.setColumnWidth(5, 80);
+    wsBsjp.setColumnWidth(6, 90);
+    wsBsjp.setColumnWidth(7, 105);
+  }
+  return wsBsjp;
+}
+
+/**
  * Mengatur urutan tab di Google Spreadsheet persis sesuai permintaan:
  * 1. panduan_penggunaan
  * 2. calendar_view
@@ -566,7 +680,8 @@ function setupTemplateViews() {
  * 4. screener_dashboard
  * 5. movers_records
  * 6. screener_records
- * 7. setting_kategori
+ * 7. bsjp_records
+ * 8. setting_kategori
  */
 function reorderAllSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -577,6 +692,7 @@ function reorderAllSheets() {
     "screener_dashboard",
     "movers_records",
     "screener_records",
+    "bsjp_records",
     "setting_kategori"
   ];
 
@@ -2158,7 +2274,11 @@ function setupGuideSheetStructure() {
     ["3. CARA MENGGUNAKAN DASHBOARD:"],
     ["   - 'movers_dashboard' menyajikan frekuensi kemunculan saham dan irisan kategori movers dalam rentang tanggal tertentu."],
     ["   - 'screener_dashboard' menyajikan frekuensi kemunculan saham per strategi screener dalam rentang tanggal tertentu."],
-    ["   - TIPS: Jika tanggal di dashboard dikosongkan/dihapus, dashboard otomatis memilih dan menampilkan SELURUH data."]
+    ["   - TIPS: Jika tanggal di dashboard dikosongkan/dihapus, dashboard otomatis memilih dan menampilkan SELURUH data."],
+    [""],
+    ["4. BSJP SCREENER RECORDS ('bsjp_records'):"],
+    ["   - Menyimpan riwayat hasil screening BSJP (Irisan Top Gainer >7% x Top 20 Volume x Top 20 Freq) dari tombol '☁️ Sync BSJP ke Sheets' pada pop-up BSJP Screener Movers."],
+    ["   - NOTICE: Screening BSJP paling efektif di-run jam 15.25 - 15.30 WIB. Rekomendasi: Ambil 3 saham, max 5."]
   ];
 
   wsGuide.getRange(3, 1, guideText.length, 1).setValues(guideText)

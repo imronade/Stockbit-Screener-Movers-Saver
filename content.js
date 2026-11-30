@@ -97,7 +97,7 @@
         </div>
         <div class="sb-modal-body">
           ${notice ? `<p style="color: #e53e3e; font-weight: 600;">⚠️ ${notice}</p>` : ''}
-          <p>Masukkan <strong>Web App URL</strong> yang Anda peroleh dari Google Spreadsheet (menu <em>Deploy &gt; Web app</em>). URL ini berlaku untuk sinkronisasi <strong>Screener</strong> maupun <strong>Movers</strong>:</p>
+          <p>Masukkan <strong>Web App URL</strong> yang Anda peroleh dari Google Spreadsheet (menu <em>Deploy &gt; Web app</em>). URL ini berlaku untuk sinkronisasi <strong>Screener</strong>, <strong>Movers</strong>, maupun <strong>BSJP</strong>:</p>
           <label for="sb-gsheet-input-url">Google Apps Script Web App URL:</label>
           <input type="text" id="sb-gsheet-input-url" placeholder="https://script.google.com/macros/s/.../exec" value="${currentUrl}" />
           <small>Pastikan berawalan <code>https://script.google.com/macros/s/</code> dan berakhiran <code>/exec</code></small>
@@ -1242,7 +1242,40 @@
       }
     });
 
-    // 3. Tombol Settings
+    // 3. Tombol BSJP Screener Pop-up
+    const btnBsjp = document.createElement('button');
+    btnBsjp.id = 'sb-bsjp-inline-btn';
+    btnBsjp.className = 'sb-mover-download-btn sb-mover-bsjp-btn';
+    btnBsjp.innerHTML = `<span>⚡ BSJP</span>`;
+    btnBsjp.title = `BSJP Screener Movers: Top Gainer >${BSJP_CONFIG.minGainerPct}%, Top Vol ${BSJP_CONFIG.topVolLimit}, Top Freq ${BSJP_CONFIG.topFreqLimit} (Efektif 15.25 - 15.30 WIB)`;
+
+    btnBsjp.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      btnBsjp.disabled = true;
+      btnAllXLSX.disabled = true;
+      btnSync.disabled = true;
+      btnBsjp.innerHTML = `<span>⏳ Scan...</span>`;
+      showToast('Memulai screening BSJP (Top Gainer x Vol x Freq)...');
+
+      try {
+        const result = await runBsjpScreening((msg) => {
+          showToast(msg, 1500);
+        });
+        openBsjpModal(result);
+      } catch (err) {
+        console.error('[BSJP Screener Error]', err);
+        showToast(`❌ ${err.message || 'Gagal membaca Movers Stockbit.'}`);
+        openBsjpModal(lastBsjpScanResult);
+      } finally {
+        btnBsjp.disabled = false;
+        btnAllXLSX.disabled = false;
+        btnSync.disabled = false;
+        btnBsjp.innerHTML = `<span>⚡ BSJP</span>`;
+      }
+    });
+
+    // 4. Tombol Settings
     const btnSettings = document.createElement('button');
     btnSettings.className = 'sb-mover-download-btn sb-mover-settings-btn';
     btnSettings.innerHTML = `<span>⚙️</span>`;
@@ -1255,13 +1288,943 @@
 
     container.appendChild(btnAllXLSX);
     container.appendChild(btnSync);
+    container.appendChild(btnBsjp);
     container.appendChild(btnSettings);
 
     header.parentElement.insertBefore(container, header.nextSibling);
   }
 
   // =========================================================================
-  // 6. OBSERVER & AUTO-INJECTION CYCLE
+  // 6. MODUL: STOCKBIT BSJP SCREENER (TOP GAINER x TOP VOL x TOP FREQ)
+  // =========================================================================
+  const BSJP_CONFIG = {
+    minGainerPct: 7.0,
+    topVolLimit: 20,
+    topFreqLimit: 20,
+    requireTopValue: false,
+    topValLimit: 20
+  };
+
+  let lastBsjpScanResult = {
+    timestamp: null,
+    gainerList: [],
+    qualifiedGainers: [],
+    volumeList: [],
+    freqList: [],
+    valueList: [],
+    bsjpCandidates: []
+  };
+
+  try {
+    const savedBsjpCfg = localStorage.getItem('sb_bsjp_config');
+    if (savedBsjpCfg) {
+      Object.assign(BSJP_CONFIG, JSON.parse(savedBsjpCfg));
+    }
+  } catch (_) {}
+
+  function saveBsjpConfig() {
+    try {
+      localStorage.setItem('sb_bsjp_config', JSON.stringify(BSJP_CONFIG));
+    } catch (_) {}
+  }
+
+  function extractBsjpChangePercent(text) {
+    if (!text || typeof text !== 'string') return null;
+
+    const match = text.match(/\(([-+]?[0-9.,]+)%?\)/);
+    if (match && match[1]) {
+      const numStr = match[1].replace(/,/g, '.');
+      const val = parseFloat(numStr);
+      if (!isNaN(val)) {
+        return {
+          raw: (val >= 0 ? '+' : '') + val.toFixed(2) + '%',
+          value: val
+        };
+      }
+    }
+
+    const altMatch = text.match(/([-+]?[0-9.,]+)\s*%/);
+    if (altMatch && altMatch[1]) {
+      const numStr = altMatch[1].replace(/,/g, '.');
+      const val = parseFloat(numStr);
+      if (!isNaN(val)) {
+        return {
+          raw: (val >= 0 ? '+' : '') + val.toFixed(2) + '%',
+          value: val
+        };
+      }
+    }
+
+    return null;
+  }
+
+  function formatBsjpChange(changeRaw) {
+    if (!changeRaw || changeRaw === '-') return '(+0.00%)';
+    const clean = String(changeRaw).replace(/[()]/g, '').trim();
+    const withSign = clean.startsWith('+') || clean.startsWith('-') ? clean : `+${clean}`;
+    return `(${withSign})`;
+  }
+
+  function formatBsjpCandidateForCopy(c) {
+    const changeStr = formatBsjpChange(c.changeRaw);
+    const line1 = `${c.symbol} ${changeStr}`;
+    const line2 = `Top Volume di Rank ${c.volRank} (${c.volValue}), Top Freq Rank ${c.freqRank} (${c.freqValue})`;
+    return `${line1}\n${line2}`;
+  }
+
+  function formatAllBsjpCandidatesForCopy(candidates) {
+    return candidates.map((c) => formatBsjpCandidateForCopy(c)).join('\n\n');
+  }
+
+  async function extractBsjpTabRows(tabName, maxCount = 50, onStatus = null) {
+    const panel = getMoversPanelContainer();
+    if (!panel) return [];
+
+    const scrollableElements = Array.from(panel.querySelectorAll('*')).filter((el) => {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      const isRightSide = rect.left >= window.innerWidth * 0.4;
+      const isVisible = rect.width > 150 && rect.height > 200;
+      const canScroll = (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight;
+      return isRightSide && isVisible && canScroll;
+    });
+
+    let scrollEl = scrollableElements[scrollableElements.length - 1] || null;
+    const collectedData = new Map();
+    const orderedList = [];
+
+    const excludeTexts = new Set([
+      'BUMN', 'ISSI', 'WBSA', 'IHSG', 'LQ45', 'IDX30', 'KOMPAS100', 'JII70',
+      'STREAM', 'PROFILE', 'WATCHLIST', 'PORTFOLIO', 'ORDERBOOK', 'CHARTBIT', 'NEWS', 'FINANCIALS', 'VALUATION',
+      'SYMBOL', 'PRICE', 'CHANGE', 'VALUE', 'VOLUME', 'FREQ', 'LAST', 'MORE', 'MOVERS'
+    ]);
+
+    function scanRows() {
+      const allPanelElements = Array.from(panel.querySelectorAll('*')).filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left >= window.innerWidth * 0.4 && r.width > 0 && r.height > 0;
+      });
+
+      const tickerElements = allPanelElements.filter((el) => {
+        if (el.children.length > 0) return false;
+        const txt = (el.textContent || '').trim();
+        return /^[A-Z]{4}$/.test(txt) && !excludeTexts.has(txt.toUpperCase());
+      });
+
+      for (const symEl of tickerElements) {
+        const symbol = symEl.textContent.trim();
+        if (collectedData.has(symbol)) continue;
+
+        let rowCandidate = symEl.parentElement;
+        let matchedRow = null;
+        const panelRect = panel.getBoundingClientRect();
+        const minRowWidth = Math.max(160, panelRect.width * 0.5);
+
+        for (let i = 0; i < 8; i++) {
+          if (!rowCandidate || rowCandidate === panel || rowCandidate === document.body) break;
+          const rect = rowCandidate.getBoundingClientRect();
+          const txt = rowCandidate.innerText || '';
+
+          const isRowWidth = rect.width >= minRowWidth;
+          const isRowHeight = rect.height >= 18 && rect.height <= 95;
+          const hasFinancialData = /\d+[.,]?\d*%/.test(txt) || /\d+[.,]?\d*\s*[BKM]/i.test(txt) || (txt.match(/\d+/g) || []).length >= 2;
+          const codeMatches = (txt.match(/\b[A-Z]{4}\b/g) || []).filter((c) => !excludeTexts.has(c));
+
+          if (isRowWidth && isRowHeight && hasFinancialData && codeMatches.length <= 1) {
+            matchedRow = rowCandidate;
+            break;
+          }
+          rowCandidate = rowCandidate.parentElement;
+        }
+
+        if (!matchedRow) {
+          rowCandidate = symEl.parentElement;
+          for (let i = 0; i < 6; i++) {
+            if (!rowCandidate || rowCandidate === panel || rowCandidate === document.body) break;
+            const txt = rowCandidate.innerText || '';
+            const rect = rowCandidate.getBoundingClientRect();
+            if (rect.height <= 95 && (/\d+[.,]?\d*%/.test(txt) || /\d+[.,]?\d*\s*[BKM]/i.test(txt))) {
+              matchedRow = rowCandidate;
+              break;
+            }
+            rowCandidate = rowCandidate.parentElement;
+          }
+        }
+
+        if (!matchedRow) continue;
+
+        const rowText = matchedRow.innerText || '';
+        const leafElements = Array.from(matchedRow.querySelectorAll('*'))
+          .filter((e) => e.children.length === 0 && e.textContent && e.textContent.trim().length > 0)
+          .filter((e) => e.textContent.trim() !== symbol && !excludeTexts.has(e.textContent.trim().toUpperCase()));
+
+        let changeInfo = extractBsjpChangePercent(rowText);
+        if (!changeInfo) {
+          for (const leaf of leafElements) {
+            const parsed = extractBsjpChangePercent(leaf.textContent.trim());
+            if (parsed) {
+              changeInfo = parsed;
+              break;
+            }
+          }
+        }
+
+        const rawTokens = rowText.replace(/[\r\n\t]+/g, ' ').split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 0 && t !== symbol);
+
+        let price = '-';
+        let valueStr = '-';
+        let volumeStr = '-';
+        let freqStr = '-';
+        let netForeignStr = '-';
+
+        const kmbTokens = [];
+        const numTokens = [];
+
+        for (const tok of rawTokens) {
+          if (/^[+-]?[0-9.,]+[BKM]$/i.test(tok)) {
+            kmbTokens.push(tok);
+          } else if (/^[0-9.,]+$/.test(tok) && !tok.includes('%')) {
+            numTokens.push(tok);
+          }
+        }
+
+        if (numTokens.length > 0) {
+          price = numTokens[0];
+        }
+
+        if (tabName === 'Top Gainer' || tabName === 'Top Loser') {
+          if (kmbTokens.length >= 3) {
+            valueStr = kmbTokens[0];
+            volumeStr = kmbTokens[1];
+            freqStr = kmbTokens[2];
+            if (kmbTokens[3]) netForeignStr = kmbTokens[3];
+          } else if (kmbTokens.length === 2) {
+            valueStr = kmbTokens[0];
+            volumeStr = kmbTokens[1];
+            if (numTokens.length > 1) freqStr = numTokens[1];
+          } else if (kmbTokens.length === 1) {
+            valueStr = kmbTokens[0];
+          }
+        } else if (tabName === 'Top Volume') {
+          if (kmbTokens.length >= 3) {
+            volumeStr = kmbTokens[0];
+            valueStr = kmbTokens[1];
+            freqStr = kmbTokens[2];
+            if (kmbTokens[3]) netForeignStr = kmbTokens[3];
+          }
+        } else if (tabName === 'Top Freq' || tabName === 'Top Frequency') {
+          if (kmbTokens.length >= 3) {
+            freqStr = kmbTokens[0];
+            valueStr = kmbTokens[1];
+            volumeStr = kmbTokens[2];
+            if (kmbTokens[3]) netForeignStr = kmbTokens[3];
+          }
+        } else if (tabName === 'Top Value') {
+          if (kmbTokens.length >= 3) {
+            valueStr = kmbTokens[0];
+            volumeStr = kmbTokens[1];
+            freqStr = kmbTokens[2];
+            if (kmbTokens[3]) netForeignStr = kmbTokens[3];
+          }
+        }
+
+        const rank = orderedList.length + 1;
+        const record = {
+          rank,
+          symbol,
+          price,
+          changePercent: changeInfo ? changeInfo.value : 0,
+          changeRaw: changeInfo ? changeInfo.raw : '-',
+          value: valueStr,
+          volume: volumeStr,
+          freq: freqStr,
+          netForeign: netForeignStr,
+          rawRowText: rowText
+        };
+
+        collectedData.set(symbol, record);
+        orderedList.push(record);
+
+        if (orderedList.length >= maxCount) break;
+      }
+    }
+
+    if (scrollEl) {
+      const initialScroll = scrollEl.scrollTop;
+      for (let s = 0; s < 10; s++) {
+        scanRows();
+        if (orderedList.length >= maxCount) break;
+        if (onStatus) onStatus(`[${tabName}] Membaca ${orderedList.length}/${maxCount} saham...`);
+
+        scrollEl.scrollTop += 220;
+        await new Promise((r) => setTimeout(r, 160));
+      }
+      scrollEl.scrollTop = initialScroll;
+    } else {
+      scanRows();
+    }
+
+    return orderedList;
+  }
+
+  async function runBsjpScreening(onProgress) {
+    const tabMap = getMoversTabElements();
+    const gainerTab = tabMap.get('Top Gainer');
+    const volumeTab = tabMap.get('Top Volume');
+    const freqTab = tabMap.get('Top Frequency') || tabMap.get('Top Freq');
+
+    if (!gainerTab || !volumeTab || !freqTab) {
+      throw new Error('Panel Movers Stockbit belum ditemukan atau belum termuat di layar. Buka dashboard Stockbit!');
+    }
+
+    // 1. CRAWL TOP GAINER
+    if (onProgress) onProgress('Membuka tab Top Gainer...');
+    gainerTab.click();
+    await new Promise((r) => setTimeout(r, 700));
+
+    if (onProgress) onProgress('Mengambil data Top Gainer...');
+    const gainerList = await extractBsjpTabRows('Top Gainer', 40, onProgress);
+
+    const qualifiedGainers = gainerList.filter((item) => item.changePercent > BSJP_CONFIG.minGainerPct);
+
+    // 2. CRAWL TOP VOLUME
+    if (onProgress) onProgress(`Membuka tab Top Volume (${BSJP_CONFIG.topVolLimit} Teratas)...`);
+    volumeTab.click();
+    await new Promise((r) => setTimeout(r, 700));
+
+    if (onProgress) onProgress(`Mengambil ${BSJP_CONFIG.topVolLimit} teratas Top Volume...`);
+    const volumeList = await extractBsjpTabRows('Top Volume', BSJP_CONFIG.topVolLimit, onProgress);
+    const topVolume = volumeList.slice(0, BSJP_CONFIG.topVolLimit);
+
+    // 3. CRAWL TOP FREQ
+    if (onProgress) onProgress(`Membuka tab Top Freq (${BSJP_CONFIG.topFreqLimit} Teratas)...`);
+    freqTab.click();
+    await new Promise((r) => setTimeout(r, 700));
+
+    if (onProgress) onProgress(`Mengambil ${BSJP_CONFIG.topFreqLimit} teratas Top Freq...`);
+    const freqList = await extractBsjpTabRows('Top Freq', BSJP_CONFIG.topFreqLimit, onProgress);
+    const topFreq = freqList.slice(0, BSJP_CONFIG.topFreqLimit);
+
+    // 4. OPSIONAL: TOP VALUE
+    let valueList = [];
+    if (tabMap.has('Top Value')) {
+      if (onProgress) onProgress('Membuka tab Top Value...');
+      const valueTab = tabMap.get('Top Value');
+      valueTab.click();
+      await new Promise((r) => setTimeout(r, 650));
+      valueList = await extractBsjpTabRows('Top Value', BSJP_CONFIG.topValLimit, onProgress);
+    }
+
+    // Kembalikan ke tab Top Gainer
+    gainerTab.click();
+
+    const gainerMap = new Map(qualifiedGainers.map((item) => [item.symbol, item]));
+    const volumeMap = new Map(topVolume.map((item) => [item.symbol, item]));
+    const freqMap = new Map(topFreq.map((item) => [item.symbol, item]));
+    const valueMap = new Map(valueList.map((item) => [item.symbol, item]));
+
+    const candidates = [];
+    for (const [symbol, gainerItem] of gainerMap.entries()) {
+      const inVolume = volumeMap.has(symbol);
+      const inFreq = freqMap.has(symbol);
+      const inValue = valueMap.has(symbol);
+
+      let isMatch = inVolume && inFreq;
+      if (BSJP_CONFIG.requireTopValue) {
+        isMatch = isMatch && inValue;
+      }
+
+      if (isMatch) {
+        const volItem = volumeMap.get(symbol);
+        const freqItem = freqMap.get(symbol);
+        const valItem = valueMap.get(symbol);
+
+        candidates.push({
+          symbol,
+          price: gainerItem.price !== '-' ? gainerItem.price : (volItem ? volItem.price : '-'),
+          changePercent: gainerItem.changePercent,
+          changeRaw: gainerItem.changeRaw,
+          gainerRank: gainerItem.rank,
+          volRank: volItem ? volItem.rank : '-',
+          volValue: volItem ? volItem.volume : gainerItem.volume,
+          freqRank: freqItem ? freqItem.rank : '-',
+          freqValue: freqItem ? freqItem.freq : gainerItem.freq,
+          valRank: valItem ? valItem.rank : '-',
+          valAmount: valItem ? valItem.value : (gainerItem.value !== '-' ? gainerItem.value : '-'),
+          netForeign: gainerItem.netForeign !== '-' ? gainerItem.netForeign : (volItem ? volItem.netForeign : '-'),
+          inTopValue: inValue
+        });
+      }
+    }
+
+    candidates.sort((a, b) => {
+      const rankSumA = (typeof a.volRank === 'number' ? a.volRank : 99) + (typeof a.freqRank === 'number' ? a.freqRank : 99);
+      const rankSumB = (typeof b.volRank === 'number' ? b.volRank : 99) + (typeof b.freqRank === 'number' ? b.freqRank : 99);
+      return rankSumA - rankSumB;
+    });
+
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+    lastBsjpScanResult = {
+      timestamp: timeStr,
+      gainerList,
+      qualifiedGainers,
+      volumeList: topVolume,
+      freqList: topFreq,
+      valueList,
+      bsjpCandidates: candidates
+    };
+
+    return lastBsjpScanResult;
+  }
+
+  async function syncBsjpToGoogleSheets(scanData, btnEl = null) {
+    const candidates = (scanData && scanData.bsjpCandidates) || [];
+    if (candidates.length === 0) {
+      showToast('⚠️ Belum ada kandidat BSJP yang lolos untuk disimpan ke Sheets.');
+      return;
+    }
+
+    const rawUrl = await getSavedGSheetUrl();
+    const webhookUrl = (rawUrl || '').trim();
+    if (!webhookUrl) {
+      openSettingsModal('Harap isi Web App URL terlebih dahulu sebelum sync BSJP.');
+      return;
+    }
+
+    const runtimeApi = (typeof chrome !== 'undefined' && chrome.runtime) ? chrome.runtime : (typeof browser !== 'undefined' ? browser.runtime : null);
+    if (!runtimeApi || !runtimeApi.sendMessage) {
+      showToast('⚠️ Ekstensi baru direload. Silakan tekan F5 pada halaman Stockbit.');
+      return;
+    }
+
+    const payload = {
+      type: 'bsjp',
+      action: 'appendBsjp',
+      date: getMarketDate().ymd,
+      timestamp: scanData.timestamp || '',
+      config: { ...BSJP_CONFIG },
+      candidates: candidates
+    };
+
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerHTML = '<span>⏳ Menyimpan...</span>';
+    }
+    showToast(`⏳ Mengirim ${candidates.length} kandidat BSJP ke sheet bsjp_records...`, 3500);
+
+    try {
+      const bgResponse = await new Promise((resolve) => {
+        runtimeApi.sendMessage(
+          {
+            action: 'syncToGoogleSheets',
+            url: webhookUrl,
+            payload: payload
+          },
+          (res) => {
+            if (chrome.runtime && chrome.runtime.lastError) {
+              resolve({ success: false, error: chrome.runtime.lastError.message });
+            } else {
+              resolve(res || { success: true });
+            }
+          }
+        );
+      });
+
+      if (bgResponse && bgResponse.success) {
+        const count = (bgResponse.data && bgResponse.data.count) || candidates.length;
+        showToast(`✅ Sukses! ${count} kandidat BSJP tersimpan ke sheet bsjp_records.`);
+      } else {
+        showToast(`❌ Gagal sync BSJP: ${(bgResponse && bgResponse.error) || 'Terjadi kesalahan'}`);
+      }
+    } catch (err) {
+      showToast(`❌ Gagal sync BSJP: ${err.message || String(err)}`);
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.innerHTML = '<span>☁️ Sync BSJP ke Sheets</span>';
+      }
+    }
+  }
+
+  let activeBsjpModalTab = 'bsjp';
+
+  function openBsjpModal(scanData = lastBsjpScanResult) {
+    const existing = document.getElementById('sb-bsjp-modal-overlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'sb-bsjp-modal-overlay';
+    overlay.className = 'sb-bsjp-modal-overlay';
+
+    renderBsjpModalContent(overlay, scanData);
+    document.body.appendChild(overlay);
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) overlay.remove();
+    });
+
+    const escListener = (e) => {
+      if (e.key === 'Escape') {
+        overlay.remove();
+        document.removeEventListener('keydown', escListener);
+      }
+    };
+    document.addEventListener('keydown', escListener);
+  }
+
+  function renderBsjpModalContent(overlay, scanData) {
+    const candidates = scanData.bsjpCandidates || [];
+    const count = candidates.length;
+    const timeStr = scanData.timestamp || 'Baru saja';
+
+    overlay.innerHTML = `
+      <div class="sb-bsjp-modal-box">
+        <!-- MODAL HEADER -->
+        <div class="sb-bsjp-modal-header">
+          <div class="sb-bsjp-title-area">
+            <div class="sb-bsjp-icon-badge">⚡</div>
+            <div>
+              <div class="sb-bsjp-title-row">
+                <h2 class="sb-bsjp-title">BSJP Screener Movers</h2>
+                <span class="sb-bsjp-version-badge">v1.1</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="sb-bsjp-header-actions">
+            <button id="sb-bsjp-btn-rescan" class="sb-bsjp-btn-action sb-bsjp-btn-refresh" title="Scan ulang data terkini">
+              <span>🔄 Scan Ulang</span>
+            </button>
+            <button id="sb-bsjp-btn-sync" class="sb-bsjp-btn-action sb-bsjp-btn-sync" title="Simpan hasil BSJP ke Google Sheets (sheet bsjp_records)">
+              <span>☁️ Sync BSJP ke Sheets</span>
+            </button>
+            <button id="sb-bsjp-btn-copy" class="sb-bsjp-btn-action sb-bsjp-btn-secondary" title="Salin ticker hasil screening">
+              <span>📋 Copy Tickers</span>
+            </button>
+            <button id="sb-bsjp-btn-close" class="sb-bsjp-btn-close" title="Tutup Modal (ESC)">&times;</button>
+          </div>
+        </div>
+
+        <!-- PROGRESS STATUS BAR -->
+        <div id="sb-bsjp-scan-progress" class="sb-bsjp-scan-progress" style="display: none;">
+          <div class="sb-bsjp-spinner"></div>
+          <span id="sb-bsjp-progress-text">Memproses data...</span>
+        </div>
+
+        <!-- EFFECTIVE TIME NOTICE BANNER -->
+        <div class="sb-bsjp-notice-banner">
+          <span>⏰ <strong>Notice:</strong> Efektif di-run jam <strong>15.25 - 15.30 WIB</strong></span>
+          <span>📌 Hasil bisa langsung disimpan ke sheet <strong>bsjp_records</strong></span>
+        </div>
+
+        <!-- STATS & INFO BAR -->
+        <div class="sb-bsjp-info-bar">
+          <div class="sb-bsjp-info-left">
+            <span class="sb-bsjp-timestamp">⏰ Update: ${timeStr} WIB</span>
+          </div>
+          <div class="sb-bsjp-info-right">
+            <span class="sb-bsjp-note-pill">💡 Rekomendasi Ambil 3 saham max 5</span>
+          </div>
+        </div>
+
+        <!-- NAVIGATION TABS -->
+        <div class="sb-bsjp-tabs">
+          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'bsjp' ? 'active' : ''}" data-tab="bsjp">
+            🎯 Lolos BSJP (${count})
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'gainer' ? 'active' : ''}" data-tab="gainer">
+            📈 Top Gainer &gt;${BSJP_CONFIG.minGainerPct}% (${(scanData.qualifiedGainers || []).length})
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'volume' ? 'active' : ''}" data-tab="volume">
+            📊 Top ${BSJP_CONFIG.topVolLimit} Volume
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'freq' ? 'active' : ''}" data-tab="freq">
+            ⚡ Top ${BSJP_CONFIG.topFreqLimit} Freq
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'value' ? 'active' : ''}" data-tab="value">
+            💰 Top Value
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'settings' ? 'active' : ''}" data-tab="settings">
+            ⚙️ Filter
+          </button>
+        </div>
+
+        <!-- MODAL BODY VIEWPORT -->
+        <div class="sb-bsjp-modal-body">
+          <div id="sb-bsjp-tab-content">
+            ${renderBsjpActiveTabBody(scanData)}
+          </div>
+        </div>
+
+        <!-- MODAL FOOTER -->
+        <div class="sb-bsjp-modal-footer">
+          <div class="sb-bsjp-checklist-tip">
+            <strong>⚠️ Ingat:</strong> Setelah screening, <em>jangan lupa dianalisa dulu</em> sebelum entry buy!
+          </div>
+        </div>
+      </div>
+    `;
+
+    setupBsjpModalListeners(overlay, scanData);
+  }
+
+  function renderBsjpActiveTabBody(scanData) {
+    if (activeBsjpModalTab === 'bsjp') {
+      const candidates = scanData.bsjpCandidates || [];
+      if (candidates.length === 0) {
+        return `
+          <div class="sb-bsjp-empty-state">
+            <div class="sb-bsjp-empty-icon">🔍</div>
+            <h3>Belum Ada Saham Yang Lolos Kriteria</h3>
+            <p>Tidak ditemukan saham yang secara bersamaan masuk di <strong>Top Gainer (&gt;${BSJP_CONFIG.minGainerPct}%)</strong>, <strong>Top Volume (${BSJP_CONFIG.topVolLimit})</strong>, dan <strong>Top Freq (${BSJP_CONFIG.topFreqLimit})</strong>.</p>
+            <div class="sb-bsjp-empty-tips">
+              <strong>Tips Trading BSJP:</strong>
+              <ul>
+                <li>Screening paling <strong>efektif di-run jam 15.25 - 15.30 WIB</strong> menjelang penutupan sesi 2 saat tren harga dan volume hari itu sudah terkumpul solid.</li>
+                <li>Anda bisa menurunkan threshold di tab <strong>⚙️ Filter</strong> (misal min kenaikan &gt; 5% atau top 25).</li>
+              </ul>
+            </div>
+            <button class="sb-bsjp-btn-action sb-bsjp-btn-refresh" id="sb-empty-rescan-btn">
+              🔄 Scan Ulang Sekarang
+            </button>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="sb-bsjp-candidate-grid">
+          ${candidates.map((item, idx) => `
+            <div class="sb-bsjp-card">
+              <div class="sb-bsjp-card-header">
+                <div class="sb-bsjp-card-ticker-box">
+                  <span class="sb-bsjp-card-number">#${idx + 1}</span>
+                  <a href="https://stockbit.com/symbol/${item.symbol}" target="_blank" class="sb-bsjp-card-ticker" title="Buka Profil ${item.symbol}">
+                    ${item.symbol}
+                  </a>
+                  ${item.inTopValue ? '<span class="sb-badge-pill sb-badge-val" title="Juga masuk Top Value!">⭐ Top Value</span>' : ''}
+                </div>
+                <div class="sb-bsjp-card-price-box">
+                  <span class="sb-bsjp-card-price">Rp ${item.price}</span>
+                  <span class="sb-bsjp-card-change" title="Kenaikan harga di dalam kurung">${item.changeRaw}</span>
+                </div>
+              </div>
+
+              <div class="sb-bsjp-card-metrics">
+                <div class="sb-bsjp-metric-item">
+                  <span class="sb-bsjp-metric-label">📊 Top Volume</span>
+                  <span class="sb-bsjp-metric-val">Rank #${item.volRank} <small>(${item.volValue})</small></span>
+                </div>
+                <div class="sb-bsjp-metric-item">
+                  <span class="sb-bsjp-metric-label">⚡ Top Freq</span>
+                  <span class="sb-bsjp-metric-val">Rank #${item.freqRank} <small>(${item.freqValue})</small></span>
+                </div>
+                <div class="sb-bsjp-metric-item">
+                  <span class="sb-bsjp-metric-label">💰 Turnover Value</span>
+                  <span class="sb-bsjp-metric-val">${item.valAmount}</span>
+                </div>
+                <div class="sb-bsjp-metric-item">
+                  <span class="sb-bsjp-metric-label">🌐 Foreign Flow</span>
+                  <span class="sb-bsjp-metric-val ${item.netForeign.startsWith('(') || item.netForeign.startsWith('-') ? 'sb-bsjp-text-red' : 'sb-bsjp-text-green'}">
+                    ${item.netForeign}
+                  </span>
+                </div>
+              </div>
+
+              <div class="sb-bsjp-card-actions">
+                <a href="https://stockbit.com/symbol/${item.symbol}/chartbit" target="_blank" class="sb-bsjp-action-link sb-link-chart">
+                  📈 Chartbit
+                </a>
+                <button class="sb-bsjp-action-link sb-link-copy sb-bsjp-copy-single" data-symbol="${item.symbol}" title="Salin format saham ini">
+                  📋 Salin
+                </button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    if (activeBsjpModalTab === 'gainer') {
+      return renderBsjpSimpleTable(scanData.qualifiedGainers || [], 'Top Gainer', [
+        { label: 'Rank', field: 'rank', prefix: '#' },
+        { label: 'Ticker', field: 'symbol', isTicker: true },
+        { label: 'Harga', field: 'price' },
+        { label: 'Kenaikan (%)', field: 'changeRaw', isChange: true },
+        { label: 'Value', field: 'value' },
+        { label: 'Volume', field: 'volume' },
+        { label: 'Freq', field: 'freq' }
+      ]);
+    }
+
+    if (activeBsjpModalTab === 'volume') {
+      return renderBsjpSimpleTable(scanData.volumeList || [], 'Top Volume', [
+        { label: 'Rank', field: 'rank', prefix: '#' },
+        { label: 'Ticker', field: 'symbol', isTicker: true },
+        { label: 'Volume', field: 'volume', isHighlight: true },
+        { label: 'Harga', field: 'price' },
+        { label: 'Kenaikan (%)', field: 'changeRaw', isChange: true },
+        { label: 'Value', field: 'value' },
+        { label: 'Freq', field: 'freq' }
+      ]);
+    }
+
+    if (activeBsjpModalTab === 'freq') {
+      return renderBsjpSimpleTable(scanData.freqList || [], 'Top Freq', [
+        { label: 'Rank', field: 'rank', prefix: '#' },
+        { label: 'Ticker', field: 'symbol', isTicker: true },
+        { label: 'Frequency', field: 'freq', isHighlight: true },
+        { label: 'Harga', field: 'price' },
+        { label: 'Kenaikan (%)', field: 'changeRaw', isChange: true },
+        { label: 'Volume', field: 'volume' },
+        { label: 'Value', field: 'value' }
+      ]);
+    }
+
+    if (activeBsjpModalTab === 'value') {
+      return renderBsjpSimpleTable(scanData.valueList || [], 'Top Value', [
+        { label: 'Rank', field: 'rank', prefix: '#' },
+        { label: 'Ticker', field: 'symbol', isTicker: true },
+        { label: 'Value', field: 'value', isHighlight: true },
+        { label: 'Harga', field: 'price' },
+        { label: 'Kenaikan (%)', field: 'changeRaw', isChange: true },
+        { label: 'Volume', field: 'volume' },
+        { label: 'Freq', field: 'freq' }
+      ]);
+    }
+
+    if (activeBsjpModalTab === 'settings') {
+      return `
+        <div class="sb-bsjp-settings-panel">
+          <h3>⚙️ Kustomisasi Filter Screening BSJP</h3>
+          <p class="sb-bsjp-settings-desc">
+            Ubah parameter screening sesuai selera Anda. Pengaturan ini otomatis tersimpan di browser.
+          </p>
+
+          <div class="sb-bsjp-form-group">
+            <label for="cfg-gainer-pct">
+              Minimal Kenaikan Top Gainer (%):
+              <span class="sb-bsjp-label-hint">(Default: &gt; 7.0%)</span>
+            </label>
+            <div class="sb-bsjp-input-row">
+              <input type="number" id="cfg-gainer-pct" step="0.5" min="1" max="35" value="${BSJP_CONFIG.minGainerPct}" />
+              <span>%</span>
+            </div>
+            <small>Nilai ini diekstrak dari dalam tanda kurung pada kolom harga Top Gainer.</small>
+          </div>
+
+          <div class="sb-bsjp-form-group">
+            <label for="cfg-vol-limit">
+              Batas Peringkat Top Volume:
+              <span class="sb-bsjp-label-hint">(Default: 20 teratas)</span>
+            </label>
+            <div class="sb-bsjp-input-row">
+              <input type="number" id="cfg-vol-limit" step="1" min="5" max="50" value="${BSJP_CONFIG.topVolLimit}" />
+              <span>saham</span>
+            </div>
+          </div>
+
+          <div class="sb-bsjp-form-group">
+            <label for="cfg-freq-limit">
+              Batas Peringkat Top Frequency:
+              <span class="sb-bsjp-label-hint">(Default: 20 teratas)</span>
+            </label>
+            <div class="sb-bsjp-input-row">
+              <input type="number" id="cfg-freq-limit" step="1" min="5" max="50" value="${BSJP_CONFIG.topFreqLimit}" />
+              <span>saham</span>
+            </div>
+          </div>
+
+          <div class="sb-bsjp-form-group sb-bsjp-checkbox-group">
+            <label class="sb-bsjp-checkbox-label">
+              <input type="checkbox" id="cfg-req-value" ${BSJP_CONFIG.requireTopValue ? 'checked' : ''} />
+              <span><strong>Super Ketat:</strong> Wajib juga masuk Top 20 Value (Turnover)</span>
+            </label>
+            <small>Jika dicentang, irisan menjadi 4 kategori: Top Gainer + Top Vol + Top Freq + Top Value.</small>
+          </div>
+
+          <div class="sb-bsjp-settings-actions">
+            <button id="sb-bsjp-save-cfg-btn" class="sb-bsjp-btn-action sb-bsjp-btn-refresh">
+              💾 Simpan & Terapkan Filter
+            </button>
+            <button id="sb-bsjp-reset-cfg-btn" class="sb-bsjp-btn-action sb-bsjp-btn-secondary">
+              ↩️ Reset ke Default (7%, 20, 20)
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    return '';
+  }
+
+  function renderBsjpSimpleTable(list, categoryName, columns) {
+    if (!list || list.length === 0) {
+      return `
+        <div class="sb-bsjp-empty-state">
+          <p>Belum ada data untuk kategori ${categoryName}. Klik tombol Scan Ulang untuk membaca tab.</p>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="sb-bsjp-table-wrapper">
+        <table class="sb-bsjp-table">
+          <thead>
+            <tr>
+              ${columns.map((c) => `<th>${c.label}</th>`).join('')}
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map((row) => `
+              <tr>
+                ${columns.map((c) => {
+                  let val = row[c.field] !== undefined ? row[c.field] : '-';
+                  if (c.prefix) val = `${c.prefix}${val}`;
+
+                  if (c.isTicker) {
+                    return `<td><a href="https://stockbit.com/symbol/${row.symbol}" target="_blank" class="sb-table-ticker">${val}</a></td>`;
+                  }
+                  if (c.isChange) {
+                    return `<td><span class="sb-badge-change">${val}</span></td>`;
+                  }
+                  if (c.isHighlight) {
+                    return `<td><strong>${val}</strong></td>`;
+                  }
+                  return `<td>${val}</td>`;
+                }).join('')}
+                <td>
+                  <a href="https://stockbit.com/symbol/${row.symbol}/chartbit" target="_blank" class="sb-table-action-btn" title="Buka Chartbit">
+                    📈 Chart
+                  </a>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function setupBsjpModalListeners(overlay, scanData) {
+    const closeBtn = overlay.querySelector('#sb-bsjp-btn-close');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => overlay.remove());
+    }
+
+    const tabBtns = overlay.querySelectorAll('.sb-bsjp-tab-btn');
+    tabBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeBsjpModalTab = btn.getAttribute('data-tab');
+        renderBsjpModalContent(overlay, scanData);
+      });
+    });
+
+    const syncBtn = overlay.querySelector('#sb-bsjp-btn-sync');
+    if (syncBtn) {
+      syncBtn.addEventListener('click', () => {
+        syncBsjpToGoogleSheets(scanData, syncBtn);
+      });
+    }
+
+    const copyBtn = overlay.querySelector('#sb-bsjp-btn-copy');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => {
+        const candidates = scanData.bsjpCandidates || [];
+        if (candidates.length === 0) {
+          showToast('⚠️ Belum ada kandidat yang lolos untuk disalin.');
+          return;
+        }
+        const text = formatAllBsjpCandidatesForCopy(candidates);
+        navigator.clipboard.writeText(text).then(() => {
+          showToast(`📋 Berhasil menyalin ${candidates.length} saham dalam format BSJP!`);
+        }).catch(() => {
+          showToast(`📋 Format tersalin:\n${text}`);
+        });
+      });
+    }
+
+    overlay.querySelectorAll('.sb-bsjp-copy-single').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const sym = btn.getAttribute('data-symbol');
+        const item = (scanData.bsjpCandidates || []).find((c) => c.symbol === sym);
+        if (item) {
+          const text = formatBsjpCandidateForCopy(item);
+          navigator.clipboard.writeText(text).then(() => {
+            showToast(`📋 Tersalin:\n${text}`);
+          }).catch(() => {
+            showToast(`📋 Tersalin: ${item.symbol}`);
+          });
+        }
+      });
+    });
+
+    const rescanBtn = overlay.querySelector('#sb-bsjp-btn-rescan');
+    const emptyRescanBtn = overlay.querySelector('#sb-empty-rescan-btn');
+    const doScan = async () => {
+      const progressBar = overlay.querySelector('#sb-bsjp-scan-progress');
+      const progressText = overlay.querySelector('#sb-bsjp-progress-text');
+      if (progressBar) progressBar.style.display = 'flex';
+      if (rescanBtn) rescanBtn.disabled = true;
+
+      try {
+        const result = await runBsjpScreening((msg) => {
+          if (progressText) progressText.textContent = msg;
+        });
+        showToast(`🎉 Selesai! Ditemukan ${result.bsjpCandidates.length} saham lolos BSJP.`);
+        renderBsjpModalContent(overlay, result);
+      } catch (err) {
+        console.error(err);
+        showToast(`❌ ${err.message || 'Gagal membaca Movers Stockbit.'}`);
+        if (progressBar) progressBar.style.display = 'none';
+        if (rescanBtn) rescanBtn.disabled = false;
+      }
+    };
+
+    if (rescanBtn) rescanBtn.addEventListener('click', doScan);
+    if (emptyRescanBtn) emptyRescanBtn.addEventListener('click', doScan);
+
+    const saveCfgBtn = overlay.querySelector('#sb-bsjp-save-cfg-btn');
+    if (saveCfgBtn) {
+      saveCfgBtn.addEventListener('click', () => {
+        const gainerVal = parseFloat(overlay.querySelector('#cfg-gainer-pct').value);
+        const volVal = parseInt(overlay.querySelector('#cfg-vol-limit').value, 10);
+        const freqVal = parseInt(overlay.querySelector('#cfg-freq-limit').value, 10);
+        const reqVal = overlay.querySelector('#cfg-req-value').checked;
+
+        if (!isNaN(gainerVal)) BSJP_CONFIG.minGainerPct = gainerVal;
+        if (!isNaN(volVal)) BSJP_CONFIG.topVolLimit = volVal;
+        if (!isNaN(freqVal)) BSJP_CONFIG.topFreqLimit = freqVal;
+        BSJP_CONFIG.requireTopValue = reqVal;
+
+        saveBsjpConfig();
+        showToast('✅ Pengaturan filter BSJP tersimpan! Memulai scan ulang...');
+        activeBsjpModalTab = 'bsjp';
+        doScan();
+      });
+    }
+
+    const resetCfgBtn = overlay.querySelector('#sb-bsjp-reset-cfg-btn');
+    if (resetCfgBtn) {
+      resetCfgBtn.addEventListener('click', () => {
+        BSJP_CONFIG.minGainerPct = 7.0;
+        BSJP_CONFIG.topVolLimit = 20;
+        BSJP_CONFIG.topFreqLimit = 20;
+        BSJP_CONFIG.requireTopValue = false;
+        saveBsjpConfig();
+        showToast('↩️ Pengaturan BSJP telah direset ke default.');
+        activeBsjpModalTab = 'settings';
+        renderBsjpModalContent(overlay, scanData);
+      });
+    }
+  }
+
+  // =========================================================================
+  // 7. OBSERVER & AUTO-INJECTION CYCLE + POPUP MESSAGE LISTENER
   // =========================================================================
   function runInjectionChecks() {
     injectScreenerFAB();
@@ -1280,4 +2243,25 @@
   });
 
   setInterval(runInjectionChecks, 2500);
+
+  const msgRuntimeApi = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
+    ? chrome.runtime
+    : ((typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) ? browser.runtime : null);
+
+  if (msgRuntimeApi) {
+    msgRuntimeApi.onMessage.addListener((request, sender, sendResponse) => {
+      if (request && request.action === 'triggerBsjpScan') {
+        runBsjpScreening((msg) => showToast(msg, 1200))
+          .then((result) => {
+            openBsjpModal(result);
+            sendResponse({ success: true, count: result.bsjpCandidates.length });
+          })
+          .catch((err) => {
+            openBsjpModal(lastBsjpScanResult);
+            sendResponse({ success: false, error: err.message });
+          });
+        return true;
+      }
+    });
+  }
 })();
