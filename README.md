@@ -65,10 +65,11 @@ Ekstensi browser terpadu untuk **Google Chrome**, **Microsoft Edge**, **Brave Br
 
 ## 💻 Panduan Instalasi Ekstensi Browser
 
-Folder ekstensi berada di komputer lokal Anda pada direktori:
-```
-C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
-```
+1. Download repositori ini (**Code** > **Download ZIP**) lalu **Extract** ke folder di komputer Anda (atau `git clone`), misalnya:
+   ```
+   <path-folder-Anda>/Stockbit-Screener-Movers-Saver
+   ```
+   *(Pastikan di dalam folder yang dipilih terdapat file `manifest.json`.)*
 
 ---
 
@@ -82,12 +83,12 @@ C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
    di address bar lalu tekan **Enter**.
 3. Di pojok kanan atas, aktifkan tombol geser **Developer mode** (Mode pengembang).
 4. Di pojok kiri atas, klik tombol **Load unpacked** (Muat yang belum dibongkar).
-5. Pada jendela file explorer yang muncul, pilih folder:
+5. Pada jendela file explorer yang muncul, pilih folder hasil ekstrak ekstensi Anda:
    ```
-   C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
+   <path-folder-Anda>/Stockbit-Screener-Movers-Saver
    ```
 6. Klik **Select Folder** (Pilih Folder).
-7. Ekstensi **Stockbit Screener & Movers Saver** akan langsung terpasang dan aktif.
+7. Ekstensi **Stockbit Screener, Movers & BSJP Saver** akan langsung terpasang dan aktif.
 
 ---
 
@@ -100,9 +101,9 @@ C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
    ```
 3. Di panel menu sebelah kiri bawah, aktifkan toggle **Developer mode** (Mode pengembang).
 4. Klik tombol **Load unpacked** (Muat ekstensi yang belum dibongkar) di bagian atas.
-5. Pilih folder:
+5. Pilih folder hasil ekstrak ekstensi Anda:
    ```
-   C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
+   <path-folder-Anda>/Stockbit-Screener-Movers-Saver
    ```
 6. Klik **Select Folder**. Ekstensi siap digunakan.
 
@@ -117,9 +118,9 @@ C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
    ```
 3. Aktifkan toggle **Developer mode** di pojok kanan atas.
 4. Klik tombol **Load unpacked** di pojok kiri atas.
-5. Arahkan dan pilih folder:
+5. Arahkan dan pilih folder hasil ekstrak ekstensi Anda:
    ```
-   C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
+   <path-folder-Anda>/Stockbit-Screener-Movers-Saver
    ```
 6. Ekstensi langsung terpasang.
 
@@ -134,9 +135,9 @@ C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
    ```
    lalu tekan **Enter**.
 3. Pada bagian **Temporary Extensions** (Pengaya Sementara), klik tombol **Load Temporary Add-on...** (Muat Pengaya Sementara...).
-4. Arahkan ke folder:
+4. Arahkan ke folder hasil ekstrak ekstensi Anda:
    ```
-   C:\Personal\Project\Saham\Stockbit_Screener_Movers_Saver
+   <path-folder-Anda>/Stockbit-Screener-Movers-Saver
    ```
 5. Pilih file **`manifest.json`** lalu klik **Open**.
 6. Ekstensi akan langsung aktif di browser Firefox Anda.
