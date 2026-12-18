@@ -1295,12 +1295,22 @@
   }
 
   // =========================================================================
-  // 6. MODUL: STOCKBIT BSJP SCREENER (TOP GAINER x TOP VOL x TOP FREQ)
+  // 6. MODUL: STOCKBIT BSJP SCREENER (GAINER & LOSER x NET FOREIGN BUY)
   // =========================================================================
   const BSJP_CONFIG = {
     minGainerPct: 7.0,
     topVolLimit: 20,
     topFreqLimit: 20,
+    requireTopValue: false,
+    topValLimit: 20
+  };
+
+  const BSJP_LOSER_FOREIGN_CONFIG = {
+    minLoserDropPct: 2.0,
+    topLoserLimit: 75,
+    topForeignBuyLimit: 75,
+    requireTopVolume: false,
+    topVolLimit: 20,
     requireTopValue: false,
     topValLimit: 20
   };
@@ -1312,7 +1322,14 @@
     volumeList: [],
     freqList: [],
     valueList: [],
-    bsjpCandidates: []
+    bsjpCandidates: [],
+    loserForeignTimestamp: null,
+    loserList: [],
+    qualifiedLosers: [],
+    foreignBuyList: [],
+    loserForeignVolumeList: [],
+    loserForeignValueList: [],
+    loserForeignCandidates: []
   };
 
   try {
@@ -1322,9 +1339,22 @@
     }
   } catch (_) {}
 
+  try {
+    const savedLoserCfg = localStorage.getItem('sb_bsjp_loser_foreign_config');
+    if (savedLoserCfg) {
+      Object.assign(BSJP_LOSER_FOREIGN_CONFIG, JSON.parse(savedLoserCfg));
+    }
+  } catch (_) {}
+
   function saveBsjpConfig() {
     try {
       localStorage.setItem('sb_bsjp_config', JSON.stringify(BSJP_CONFIG));
+    } catch (_) {}
+  }
+
+  function saveBsjpLoserForeignConfig() {
+    try {
+      localStorage.setItem('sb_bsjp_loser_foreign_config', JSON.stringify(BSJP_LOSER_FOREIGN_CONFIG));
     } catch (_) {}
   }
 
@@ -1365,15 +1395,19 @@
     return `(${withSign})`;
   }
 
-  function formatBsjpCandidateForCopy(c) {
+  function formatBsjpCandidateForCopy(c, mode = 'gainer') {
     const changeStr = formatBsjpChange(c.changeRaw);
     const line1 = `${c.symbol} ${changeStr}`;
+    if (mode === 'loser_foreign') {
+      const line2 = `Top Loser Rank #${c.loserRank}, Net Foreign Buy Rank #${c.foreignBuyRank} (${c.netForeign})`;
+      return `${line1}\n${line2}`;
+    }
     const line2 = `Top Volume di Rank ${c.volRank} (${c.volValue}), Top Freq Rank ${c.freqRank} (${c.freqValue})`;
     return `${line1}\n${line2}`;
   }
 
-  function formatAllBsjpCandidatesForCopy(candidates) {
-    return candidates.map((c) => formatBsjpCandidateForCopy(c)).join('\n\n');
+  function formatAllBsjpCandidatesForCopy(candidates, mode = 'gainer') {
+    return candidates.map((c) => formatBsjpCandidateForCopy(c, mode)).join('\n\n');
   }
 
   async function extractBsjpTabRows(tabName, maxCount = 50, onStatus = null) {
@@ -1526,6 +1560,13 @@
             freqStr = kmbTokens[2];
             if (kmbTokens[3]) netForeignStr = kmbTokens[3];
           }
+        } else if (tabName === 'Net Foreign Buy' || tabName === 'Net Foreign Sell') {
+          if (kmbTokens.length >= 1) {
+            netForeignStr = kmbTokens[0];
+            if (kmbTokens[1]) valueStr = kmbTokens[1];
+            if (kmbTokens[2]) volumeStr = kmbTokens[2];
+            if (kmbTokens[3]) freqStr = kmbTokens[3];
+          }
         }
 
         const rank = orderedList.length + 1;
@@ -1551,13 +1592,17 @@
 
     if (scrollEl) {
       const initialScroll = scrollEl.scrollTop;
-      for (let s = 0; s < 10; s++) {
+      const maxScrolls = Math.max(12, Math.ceil(maxCount / 4) + 4);
+      let prevScrollTop = -1;
+      for (let s = 0; s < maxScrolls; s++) {
         scanRows();
         if (orderedList.length >= maxCount) break;
         if (onStatus) onStatus(`[${tabName}] Membaca ${orderedList.length}/${maxCount} saham...`);
 
-        scrollEl.scrollTop += 220;
-        await new Promise((r) => setTimeout(r, 160));
+        scrollEl.scrollTop += 260;
+        await new Promise((r) => setTimeout(r, 150));
+        if (scrollEl.scrollTop === prevScrollTop) break;
+        prevScrollTop = scrollEl.scrollTop;
       }
       scrollEl.scrollTop = initialScroll;
     } else {
@@ -1667,6 +1712,7 @@
     const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
     lastBsjpScanResult = {
+      ...lastBsjpScanResult,
       timestamp: timeStr,
       gainerList,
       qualifiedGainers,
@@ -1679,10 +1725,136 @@
     return lastBsjpScanResult;
   }
 
-  async function syncBsjpToGoogleSheets(scanData, btnEl = null) {
-    const candidates = (scanData && scanData.bsjpCandidates) || [];
+  async function runBsjpLoserForeignScreening(onProgress) {
+    const tabMap = getMoversTabElements();
+    const loserTab = tabMap.get('Top Loser');
+    const foreignBuyTab = tabMap.get('Net Foreign Buy');
+
+    if (!loserTab || !foreignBuyTab) {
+      throw new Error('Tab Top Loser atau Net Foreign Buy pada Panel Movers Stockbit belum ditemukan. Pastikan dashboard Stockbit terbuka!');
+    }
+
+    // 1. CRAWL TOP LOSER
+    if (onProgress) onProgress(`Membuka tab Top Loser (${BSJP_LOSER_FOREIGN_CONFIG.topLoserLimit} Teratas)...`);
+    loserTab.click();
+    await new Promise((r) => setTimeout(r, 700));
+
+    if (onProgress) onProgress(`Mengambil ${BSJP_LOSER_FOREIGN_CONFIG.topLoserLimit} teratas Top Loser...`);
+    const loserList = await extractBsjpTabRows('Top Loser', BSJP_LOSER_FOREIGN_CONFIG.topLoserLimit, onProgress);
+    const topLosers = loserList.slice(0, BSJP_LOSER_FOREIGN_CONFIG.topLoserLimit);
+    const minDrop = Math.abs(BSJP_LOSER_FOREIGN_CONFIG.minLoserDropPct || 0);
+    const qualifiedLosers = topLosers.filter((item) => {
+      if (minDrop === 0) return item.changePercent < 0;
+      return item.changePercent <= -minDrop;
+    });
+
+    // 2. CRAWL NET FOREIGN BUY
+    if (onProgress) onProgress(`Membuka tab Net Foreign Buy (${BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit} Teratas)...`);
+    foreignBuyTab.click();
+    await new Promise((r) => setTimeout(r, 700));
+
+    if (onProgress) onProgress(`Mengambil ${BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit} teratas Net Foreign Buy...`);
+    const foreignBuyRaw = await extractBsjpTabRows('Net Foreign Buy', BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit, onProgress);
+    const topForeignBuy = foreignBuyRaw.slice(0, BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit);
+
+    // 3. OPSIONAL: TOP VOLUME
+    let volumeList = [];
+    if (BSJP_LOSER_FOREIGN_CONFIG.requireTopVolume && tabMap.has('Top Volume')) {
+      if (onProgress) onProgress(`Membuka tab Top Volume (${BSJP_LOSER_FOREIGN_CONFIG.topVolLimit} Teratas)...`);
+      tabMap.get('Top Volume').click();
+      await new Promise((r) => setTimeout(r, 650));
+      volumeList = await extractBsjpTabRows('Top Volume', BSJP_LOSER_FOREIGN_CONFIG.topVolLimit, onProgress);
+      volumeList = volumeList.slice(0, BSJP_LOSER_FOREIGN_CONFIG.topVolLimit);
+    }
+
+    // 4. OPSIONAL: TOP VALUE
+    let valueList = [];
+    if (BSJP_LOSER_FOREIGN_CONFIG.requireTopValue && tabMap.has('Top Value')) {
+      if (onProgress) onProgress(`Membuka tab Top Value (${BSJP_LOSER_FOREIGN_CONFIG.topValLimit} Teratas)...`);
+      tabMap.get('Top Value').click();
+      await new Promise((r) => setTimeout(r, 650));
+      valueList = await extractBsjpTabRows('Top Value', BSJP_LOSER_FOREIGN_CONFIG.topValLimit, onProgress);
+      valueList = valueList.slice(0, BSJP_LOSER_FOREIGN_CONFIG.topValLimit);
+    }
+
+    // Kembalikan ke tab Top Loser
+    loserTab.click();
+
+    const loserMap = new Map(qualifiedLosers.map((item) => [item.symbol, item]));
+    const foreignBuyMap = new Map(topForeignBuy.map((item) => [item.symbol, item]));
+    const volumeMap = new Map(volumeList.map((item) => [item.symbol, item]));
+    const valueMap = new Map(valueList.map((item) => [item.symbol, item]));
+
+    const candidates = [];
+    for (const [symbol, loserItem] of loserMap.entries()) {
+      const inForeignBuy = foreignBuyMap.has(symbol);
+      if (!inForeignBuy) continue;
+
+      const inVolume = volumeMap.has(symbol);
+      const inValue = valueMap.has(symbol);
+
+      if (BSJP_LOSER_FOREIGN_CONFIG.requireTopVolume && !inVolume) continue;
+      if (BSJP_LOSER_FOREIGN_CONFIG.requireTopValue && !inValue) continue;
+
+      const fbItem = foreignBuyMap.get(symbol);
+      const volItem = volumeMap.get(symbol);
+      const valItem = valueMap.get(symbol);
+
+      candidates.push({
+        symbol,
+        price: loserItem.price !== '-' ? loserItem.price : (fbItem ? fbItem.price : '-'),
+        changePercent: loserItem.changePercent,
+        changeRaw: loserItem.changeRaw,
+        loserRank: loserItem.rank,
+        foreignBuyRank: fbItem ? fbItem.rank : '-',
+        netForeign: (fbItem && fbItem.netForeign !== '-') ? fbItem.netForeign : loserItem.netForeign,
+        volRank: volItem ? volItem.rank : '-',
+        volValue: volItem ? volItem.volume : (loserItem.volume !== '-' ? loserItem.volume : (fbItem ? fbItem.volume : '-')),
+        valRank: valItem ? valItem.rank : '-',
+        valAmount: valItem ? valItem.value : (loserItem.value !== '-' ? loserItem.value : (fbItem ? fbItem.value : '-')),
+        freqValue: loserItem.freq !== '-' ? loserItem.freq : (fbItem ? fbItem.freq : '-'),
+        inTopVolume: inVolume,
+        inTopValue: inValue
+      });
+    }
+
+    candidates.sort((a, b) => {
+      const rankSumA = (typeof a.loserRank === 'number' ? a.loserRank : 99) + (typeof a.foreignBuyRank === 'number' ? a.foreignBuyRank : 99);
+      const rankSumB = (typeof b.loserRank === 'number' ? b.loserRank : 99) + (typeof b.foreignBuyRank === 'number' ? b.foreignBuyRank : 99);
+      return rankSumA - rankSumB;
+    });
+
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+    lastBsjpScanResult = {
+      ...lastBsjpScanResult,
+      loserForeignTimestamp: timeStr,
+      loserList: topLosers,
+      qualifiedLosers,
+      foreignBuyList: topForeignBuy,
+      loserForeignVolumeList: volumeList,
+      loserForeignValueList: valueList,
+      loserForeignCandidates: candidates
+    };
+
+    return lastBsjpScanResult;
+  }
+
+  async function runActiveBsjpScreening(onProgress) {
+    if (activeBsjpMode === 'loser_foreign') {
+      return runBsjpLoserForeignScreening(onProgress);
+    }
+    return runBsjpScreening(onProgress);
+  }
+
+  async function syncBsjpToGoogleSheets(scanData, btnEl = null, mode = activeBsjpMode) {
+    const isLoserForeign = mode === 'loser_foreign';
+    const candidates = isLoserForeign
+      ? ((scanData && scanData.loserForeignCandidates) || [])
+      : ((scanData && scanData.bsjpCandidates) || []);
     if (candidates.length === 0) {
-      showToast('⚠️ Belum ada kandidat BSJP yang lolos untuk disimpan ke Sheets.');
+      showToast(`⚠️ Belum ada kandidat ${isLoserForeign ? 'BSJP Loser x Foreign' : 'BSJP'} yang lolos untuk disimpan ke Sheets.`);
       return;
     }
 
@@ -1702,9 +1874,10 @@
     const payload = {
       type: 'bsjp',
       action: 'appendBsjp',
+      mode: isLoserForeign ? 'loser_foreign' : 'gainer',
       date: getMarketDate().ymd,
-      timestamp: scanData.timestamp || '',
-      config: { ...BSJP_CONFIG },
+      timestamp: isLoserForeign ? (scanData.loserForeignTimestamp || '') : (scanData.timestamp || ''),
+      config: isLoserForeign ? { ...BSJP_LOSER_FOREIGN_CONFIG } : { ...BSJP_CONFIG },
       candidates: candidates
     };
 
@@ -1748,7 +1921,19 @@
     }
   }
 
-  let activeBsjpModalTab = 'bsjp';
+  let activeBsjpMode = 'gainer'; // 'gainer' | 'loser_foreign'
+  const activeBsjpTabByMode = {
+    gainer: 'bsjp',
+    loser_foreign: 'bsjp'
+  };
+
+  function getActiveBsjpTab() {
+    return activeBsjpTabByMode[activeBsjpMode] || 'bsjp';
+  }
+
+  function setActiveBsjpTab(tab) {
+    activeBsjpTabByMode[activeBsjpMode] = tab;
+  }
 
   function openBsjpModal(scanData = lastBsjpScanResult) {
     const existing = document.getElementById('sb-bsjp-modal-overlay');
@@ -1775,9 +1960,57 @@
   }
 
   function renderBsjpModalContent(overlay, scanData) {
-    const candidates = scanData.bsjpCandidates || [];
-    const count = candidates.length;
-    const timeStr = scanData.timestamp || 'Baru saja';
+    const isLoserMode = activeBsjpMode === 'loser_foreign';
+    const activeTab = getActiveBsjpTab();
+    const gainerCount = (scanData.bsjpCandidates || []).length;
+    const loserForeignCount = (scanData.loserForeignCandidates || []).length;
+    const timeStr = isLoserMode
+      ? (scanData.loserForeignTimestamp || 'Belum di-scan')
+      : (scanData.timestamp || 'Baru saja');
+
+    const subTabsHtml = isLoserMode
+      ? `
+          <button class="sb-bsjp-tab-btn ${activeTab === 'bsjp' ? 'active' : ''}" data-tab="bsjp">
+            🎯 Lolos Loser x Foreign (${loserForeignCount})
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeTab === 'loser' ? 'active' : ''}" data-tab="loser">
+            📉 Top Loser ≤-${BSJP_LOSER_FOREIGN_CONFIG.minLoserDropPct}% (${(scanData.qualifiedLosers || []).length})
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeTab === 'foreign_buy' ? 'active' : ''}" data-tab="foreign_buy">
+            🌐 Top ${BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit} Net Foreign Buy (${(scanData.foreignBuyList || []).length})
+          </button>
+          ${BSJP_LOSER_FOREIGN_CONFIG.requireTopVolume ? `
+          <button class="sb-bsjp-tab-btn ${activeTab === 'lf_volume' ? 'active' : ''}" data-tab="lf_volume">
+            📊 Top ${BSJP_LOSER_FOREIGN_CONFIG.topVolLimit} Volume
+          </button>` : ''}
+          ${BSJP_LOSER_FOREIGN_CONFIG.requireTopValue ? `
+          <button class="sb-bsjp-tab-btn ${activeTab === 'lf_value' ? 'active' : ''}" data-tab="lf_value">
+            💰 Top ${BSJP_LOSER_FOREIGN_CONFIG.topValLimit} Value
+          </button>` : ''}
+          <button class="sb-bsjp-tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">
+            ⚙️ Filter Loser x Foreign
+          </button>
+        `
+      : `
+          <button class="sb-bsjp-tab-btn ${activeTab === 'bsjp' ? 'active' : ''}" data-tab="bsjp">
+            🎯 Lolos BSJP (${gainerCount})
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeTab === 'gainer' ? 'active' : ''}" data-tab="gainer">
+            📈 Top Gainer &gt;${BSJP_CONFIG.minGainerPct}% (${(scanData.qualifiedGainers || []).length})
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeTab === 'volume' ? 'active' : ''}" data-tab="volume">
+            📊 Top ${BSJP_CONFIG.topVolLimit} Volume
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeTab === 'freq' ? 'active' : ''}" data-tab="freq">
+            ⚡ Top ${BSJP_CONFIG.topFreqLimit} Freq
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeTab === 'value' ? 'active' : ''}" data-tab="value">
+            💰 Top Value
+          </button>
+          <button class="sb-bsjp-tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-tab="settings">
+            ⚙️ Filter BSJP
+          </button>
+        `;
 
     overlay.innerHTML = `
       <div class="sb-bsjp-modal-box">
@@ -1788,13 +2021,13 @@
             <div>
               <div class="sb-bsjp-title-row">
                 <h2 class="sb-bsjp-title">BSJP Screener Movers</h2>
-                <span class="sb-bsjp-version-badge">v1.1</span>
+                <span class="sb-bsjp-version-badge">v1.2</span>
               </div>
             </div>
           </div>
 
           <div class="sb-bsjp-header-actions">
-            <button id="sb-bsjp-btn-rescan" class="sb-bsjp-btn-action sb-bsjp-btn-refresh" title="Scan ulang data terkini">
+            <button id="sb-bsjp-btn-rescan" class="sb-bsjp-btn-action sb-bsjp-btn-refresh" title="Scan ulang data terkini sesuai menu aktif">
               <span>🔄 Scan Ulang</span>
             </button>
             <button id="sb-bsjp-btn-sync" class="sb-bsjp-btn-action sb-bsjp-btn-sync" title="Simpan hasil BSJP ke Google Sheets (sheet bsjp_records)">
@@ -1807,6 +2040,18 @@
           </div>
         </div>
 
+        <!-- PRIMARY MODE SWITCHER (ATURAN BSJP) -->
+        <div class="sb-bsjp-mode-bar">
+          <button class="sb-bsjp-mode-btn ${!isLoserMode ? 'active' : ''}" data-mode="gainer">
+            <span>⚡ BSJP Gainer (Aturan Sekarang)</span>
+            <span class="sb-bsjp-mode-count">${gainerCount}</span>
+          </button>
+          <button class="sb-bsjp-mode-btn sb-bsjp-mode-btn-loser ${isLoserMode ? 'active' : ''}" data-mode="loser_foreign">
+            <span>📉 BSJP Loser x Foreign Buy</span>
+            <span class="sb-bsjp-mode-count">${loserForeignCount}</span>
+          </button>
+        </div>
+
         <!-- PROGRESS STATUS BAR -->
         <div id="sb-bsjp-scan-progress" class="sb-bsjp-scan-progress" style="display: none;">
           <div class="sb-bsjp-spinner"></div>
@@ -1816,13 +2061,13 @@
         <!-- EFFECTIVE TIME NOTICE BANNER -->
         <div class="sb-bsjp-notice-banner">
           <span>⏰ <strong>Notice:</strong> Efektif di-run jam <strong>15.25 - 15.30 WIB</strong></span>
-          <span>📌 Hasil bisa langsung disimpan ke sheet <strong>bsjp_records</strong></span>
+          <span>${isLoserMode ? '🌐 Cari saham <strong>Top Loser</strong> yang diakumulasi <strong>Net Foreign Buy</strong>' : '📌 Hasil bisa langsung disimpan ke sheet <strong>bsjp_records</strong>'}</span>
         </div>
 
         <!-- STATS & INFO BAR -->
         <div class="sb-bsjp-info-bar">
           <div class="sb-bsjp-info-left">
-            <span class="sb-bsjp-timestamp">⏰ Update: ${timeStr} WIB</span>
+            <span class="sb-bsjp-timestamp">⏰ Update: ${timeStr}${timeStr !== 'Belum di-scan' ? ' WIB' : ''}</span>
           </div>
           <div class="sb-bsjp-info-right">
             <span class="sb-bsjp-note-pill">💡 Rekomendasi Ambil 3 saham max 5</span>
@@ -1831,24 +2076,7 @@
 
         <!-- NAVIGATION TABS -->
         <div class="sb-bsjp-tabs">
-          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'bsjp' ? 'active' : ''}" data-tab="bsjp">
-            🎯 Lolos BSJP (${count})
-          </button>
-          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'gainer' ? 'active' : ''}" data-tab="gainer">
-            📈 Top Gainer &gt;${BSJP_CONFIG.minGainerPct}% (${(scanData.qualifiedGainers || []).length})
-          </button>
-          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'volume' ? 'active' : ''}" data-tab="volume">
-            📊 Top ${BSJP_CONFIG.topVolLimit} Volume
-          </button>
-          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'freq' ? 'active' : ''}" data-tab="freq">
-            ⚡ Top ${BSJP_CONFIG.topFreqLimit} Freq
-          </button>
-          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'value' ? 'active' : ''}" data-tab="value">
-            💰 Top Value
-          </button>
-          <button class="sb-bsjp-tab-btn ${activeBsjpModalTab === 'settings' ? 'active' : ''}" data-tab="settings">
-            ⚙️ Filter
-          </button>
+          ${subTabsHtml}
         </div>
 
         <!-- MODAL BODY VIEWPORT -->
@@ -1871,7 +2099,210 @@
   }
 
   function renderBsjpActiveTabBody(scanData) {
-    if (activeBsjpModalTab === 'bsjp') {
+    const activeTab = getActiveBsjpTab();
+
+    // =====================================================================
+    // MODE 2: BSJP LOSER x NET FOREIGN BUY
+    // =====================================================================
+    if (activeBsjpMode === 'loser_foreign') {
+      if (activeTab === 'bsjp') {
+        const candidates = scanData.loserForeignCandidates || [];
+        if (candidates.length === 0) {
+          const hasScanned = Boolean(scanData.loserForeignTimestamp);
+          return `
+            <div class="sb-bsjp-empty-state">
+              <div class="sb-bsjp-empty-icon">${hasScanned ? '🔍' : '🌐'}</div>
+              <h3>${hasScanned ? 'Belum Ada Saham Loser x Foreign Buy Yang Lolos' : 'Siap Scan BSJP Loser x Foreign Buy'}</h3>
+              <p>${hasScanned
+                ? `Tidak ditemukan saham yang secara bersamaan masuk <strong>Top Loser (≤-${BSJP_LOSER_FOREIGN_CONFIG.minLoserDropPct}%, Top ${BSJP_LOSER_FOREIGN_CONFIG.topLoserLimit})</strong> dan <strong>Net Foreign Buy (Top ${BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit})</strong>.`
+                : 'Klik tombol di bawah untuk memindai tab <strong>Top Loser</strong> dan <strong>Net Foreign Buy</strong> di Movers Stockbit.'
+              }</p>
+              <div class="sb-bsjp-empty-tips">
+                <strong>Strategi BSJP Loser x Foreign Buy:</strong>
+                <ul>
+                  <li>Mencari saham yang sedang turun (masuk <strong>Top Loser</strong>) namun justru diakumulasi asing (<strong>Net Foreign Buy</strong>).</li>
+                  <li>Atur batas penurunan &amp; peringkat secara terpisah di tab <strong>⚙️ Filter Loser x Foreign</strong>.</li>
+                </ul>
+              </div>
+              <button class="sb-bsjp-btn-action sb-bsjp-btn-refresh" id="sb-empty-rescan-btn">
+                🔄 Scan Loser x Foreign Sekarang
+              </button>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="sb-bsjp-candidate-grid">
+            ${candidates.map((item, idx) => `
+              <div class="sb-bsjp-card sb-bsjp-card-loser">
+                <div class="sb-bsjp-card-header">
+                  <div class="sb-bsjp-card-ticker-box">
+                    <span class="sb-bsjp-card-number">#${idx + 1}</span>
+                    <a href="https://stockbit.com/symbol/${item.symbol}" target="_blank" class="sb-bsjp-card-ticker" title="Buka Profil ${item.symbol}">
+                      ${item.symbol}
+                    </a>
+                    <span class="sb-badge-pill sb-badge-foreign" title="Masuk Net Foreign Buy!">🌐 Foreign Buy</span>
+                  </div>
+                  <div class="sb-bsjp-card-price-box">
+                    <span class="sb-bsjp-card-price">Rp ${item.price}</span>
+                    <span class="sb-bsjp-card-change sb-bsjp-card-change-red" title="Penurunan harga">${item.changeRaw}</span>
+                  </div>
+                </div>
+
+                <div class="sb-bsjp-card-metrics">
+                  <div class="sb-bsjp-metric-item">
+                    <span class="sb-bsjp-metric-label">📉 Top Loser</span>
+                    <span class="sb-bsjp-metric-val">Rank #${item.loserRank}</span>
+                  </div>
+                  <div class="sb-bsjp-metric-item">
+                    <span class="sb-bsjp-metric-label">🌐 Net Foreign Buy</span>
+                    <span class="sb-bsjp-metric-val sb-bsjp-text-green">Rank #${item.foreignBuyRank} <small>(${item.netForeign})</small></span>
+                  </div>
+                  <div class="sb-bsjp-metric-item">
+                    <span class="sb-bsjp-metric-label">💰 Turnover Value</span>
+                    <span class="sb-bsjp-metric-val">${item.valAmount}</span>
+                  </div>
+                  <div class="sb-bsjp-metric-item">
+                    <span class="sb-bsjp-metric-label">📊 Volume / Freq</span>
+                    <span class="sb-bsjp-metric-val">${item.volValue} / ${item.freqValue}</span>
+                  </div>
+                </div>
+
+                <div class="sb-bsjp-card-actions">
+                  <a href="https://stockbit.com/symbol/${item.symbol}/chartbit" target="_blank" class="sb-bsjp-action-link sb-link-chart">
+                    📈 Chartbit
+                  </a>
+                  <button class="sb-bsjp-action-link sb-link-copy sb-bsjp-copy-single" data-symbol="${item.symbol}" title="Salin format saham ini">
+                    📋 Salin
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      if (activeTab === 'loser') {
+        return renderBsjpSimpleTable(scanData.qualifiedLosers || [], 'Top Loser', [
+          { label: 'Rank', field: 'rank', prefix: '#' },
+          { label: 'Ticker', field: 'symbol', isTicker: true },
+          { label: 'Harga', field: 'price' },
+          { label: 'Perubahan (%)', field: 'changeRaw', isChange: true },
+          { label: 'Value', field: 'value' },
+          { label: 'Volume', field: 'volume' },
+          { label: 'Freq', field: 'freq' }
+        ]);
+      }
+
+      if (activeTab === 'foreign_buy') {
+        return renderBsjpSimpleTable(scanData.foreignBuyList || [], 'Net Foreign Buy', [
+          { label: 'Rank', field: 'rank', prefix: '#' },
+          { label: 'Ticker', field: 'symbol', isTicker: true },
+          { label: 'Net Foreign Buy', field: 'netForeign', isHighlight: true },
+          { label: 'Harga', field: 'price' },
+          { label: 'Perubahan (%)', field: 'changeRaw', isChange: true },
+          { label: 'Value', field: 'value' },
+          { label: 'Volume', field: 'volume' }
+        ]);
+      }
+
+      if (activeTab === 'lf_volume') {
+        return renderBsjpSimpleTable(scanData.loserForeignVolumeList || [], 'Top Volume', [
+          { label: 'Rank', field: 'rank', prefix: '#' },
+          { label: 'Ticker', field: 'symbol', isTicker: true },
+          { label: 'Volume', field: 'volume', isHighlight: true },
+          { label: 'Harga', field: 'price' },
+          { label: 'Perubahan (%)', field: 'changeRaw', isChange: true },
+          { label: 'Value', field: 'value' }
+        ]);
+      }
+
+      if (activeTab === 'lf_value') {
+        return renderBsjpSimpleTable(scanData.loserForeignValueList || [], 'Top Value', [
+          { label: 'Rank', field: 'rank', prefix: '#' },
+          { label: 'Ticker', field: 'symbol', isTicker: true },
+          { label: 'Value', field: 'value', isHighlight: true },
+          { label: 'Harga', field: 'price' },
+          { label: 'Perubahan (%)', field: 'changeRaw', isChange: true },
+          { label: 'Volume', field: 'volume' }
+        ]);
+      }
+
+      if (activeTab === 'settings') {
+        return `
+          <div class="sb-bsjp-settings-panel">
+            <h3>⚙️ Kustomisasi Filter BSJP Loser x Foreign Buy</h3>
+            <p class="sb-bsjp-settings-desc">
+              Pengaturan khusus untuk aturan <strong>BSJP Loser yang di-Net Buy Foreign</strong>. Tersimpan terpisah dari aturan BSJP Gainer.
+            </p>
+
+            <div class="sb-bsjp-form-group">
+              <label for="cfg-lf-drop-pct">
+                Minimal Penurunan Top Loser (%):
+                <span class="sb-bsjp-label-hint">(Default: ≥ 2.0%, isi 0 untuk semua loser)</span>
+              </label>
+              <div class="sb-bsjp-input-row">
+                <input type="number" id="cfg-lf-drop-pct" step="0.5" min="0" max="35" value="${BSJP_LOSER_FOREIGN_CONFIG.minLoserDropPct}" />
+                <span>%</span>
+              </div>
+              <small>Contoh: isi 2 berarti hanya saham Top Loser yang turun ≤ -2.0%.</small>
+            </div>
+
+            <div class="sb-bsjp-form-group">
+              <label for="cfg-lf-loser-limit">
+                Batas Peringkat Top Loser:
+                <span class="sb-bsjp-label-hint">(Default: 75 teratas)</span>
+              </label>
+              <div class="sb-bsjp-input-row">
+                <input type="number" id="cfg-lf-loser-limit" step="1" min="5" max="150" value="${BSJP_LOSER_FOREIGN_CONFIG.topLoserLimit}" />
+                <span>saham</span>
+              </div>
+            </div>
+
+            <div class="sb-bsjp-form-group">
+              <label for="cfg-lf-foreign-limit">
+                Batas Peringkat Net Foreign Buy:
+                <span class="sb-bsjp-label-hint">(Default: 75 teratas)</span>
+              </label>
+              <div class="sb-bsjp-input-row">
+                <input type="number" id="cfg-lf-foreign-limit" step="1" min="5" max="150" value="${BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit}" />
+                <span>saham</span>
+              </div>
+            </div>
+
+            <div class="sb-bsjp-form-group sb-bsjp-checkbox-group">
+              <label class="sb-bsjp-checkbox-label">
+                <input type="checkbox" id="cfg-lf-req-volume" ${BSJP_LOSER_FOREIGN_CONFIG.requireTopVolume ? 'checked' : ''} />
+                <span><strong>Filter Tambahan:</strong> Wajib juga masuk Top ${BSJP_LOSER_FOREIGN_CONFIG.topVolLimit} Volume</span>
+              </label>
+            </div>
+
+            <div class="sb-bsjp-form-group sb-bsjp-checkbox-group">
+              <label class="sb-bsjp-checkbox-label">
+                <input type="checkbox" id="cfg-lf-req-value" ${BSJP_LOSER_FOREIGN_CONFIG.requireTopValue ? 'checked' : ''} />
+                <span><strong>Filter Tambahan:</strong> Wajib juga masuk Top ${BSJP_LOSER_FOREIGN_CONFIG.topValLimit} Value (Turnover)</span>
+              </label>
+            </div>
+
+            <div class="sb-bsjp-settings-actions">
+              <button id="sb-bsjp-lf-save-cfg-btn" class="sb-bsjp-btn-action sb-bsjp-btn-refresh">
+                💾 Simpan &amp; Scan Loser x Foreign
+              </button>
+              <button id="sb-bsjp-lf-reset-cfg-btn" class="sb-bsjp-btn-action sb-bsjp-btn-secondary">
+                ↩️ Reset ke Default (2%, 75, 75)
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      return '';
+    }
+
+    // =====================================================================
+    // MODE 1: BSJP GAINER (ATURAN SEKARANG)
+    // =====================================================================
+    if (activeTab === 'bsjp') {
       const candidates = scanData.bsjpCandidates || [];
       if (candidates.length === 0) {
         return `
@@ -1946,7 +2377,7 @@
       `;
     }
 
-    if (activeBsjpModalTab === 'gainer') {
+    if (activeTab === 'gainer') {
       return renderBsjpSimpleTable(scanData.qualifiedGainers || [], 'Top Gainer', [
         { label: 'Rank', field: 'rank', prefix: '#' },
         { label: 'Ticker', field: 'symbol', isTicker: true },
@@ -1958,7 +2389,7 @@
       ]);
     }
 
-    if (activeBsjpModalTab === 'volume') {
+    if (activeTab === 'volume') {
       return renderBsjpSimpleTable(scanData.volumeList || [], 'Top Volume', [
         { label: 'Rank', field: 'rank', prefix: '#' },
         { label: 'Ticker', field: 'symbol', isTicker: true },
@@ -1970,7 +2401,7 @@
       ]);
     }
 
-    if (activeBsjpModalTab === 'freq') {
+    if (activeTab === 'freq') {
       return renderBsjpSimpleTable(scanData.freqList || [], 'Top Freq', [
         { label: 'Rank', field: 'rank', prefix: '#' },
         { label: 'Ticker', field: 'symbol', isTicker: true },
@@ -1982,7 +2413,7 @@
       ]);
     }
 
-    if (activeBsjpModalTab === 'value') {
+    if (activeTab === 'value') {
       return renderBsjpSimpleTable(scanData.valueList || [], 'Top Value', [
         { label: 'Rank', field: 'rank', prefix: '#' },
         { label: 'Ticker', field: 'symbol', isTicker: true },
@@ -1994,7 +2425,7 @@
       ]);
     }
 
-    if (activeBsjpModalTab === 'settings') {
+    if (activeTab === 'settings') {
       return `
         <div class="sb-bsjp-settings-panel">
           <h3>⚙️ Kustomisasi Filter Screening BSJP</h3>
@@ -2088,7 +2519,8 @@
                     return `<td><a href="https://stockbit.com/symbol/${row.symbol}" target="_blank" class="sb-table-ticker">${val}</a></td>`;
                   }
                   if (c.isChange) {
-                    return `<td><span class="sb-badge-change">${val}</span></td>`;
+                    const isNeg = String(val).trim().startsWith('-') || String(val).trim().startsWith('(-');
+                    return `<td><span class="sb-badge-change ${isNeg ? 'sb-badge-change-red' : ''}">${val}</span></td>`;
                   }
                   if (c.isHighlight) {
                     return `<td><strong>${val}</strong></td>`;
@@ -2114,10 +2546,21 @@
       closeBtn.addEventListener('click', () => overlay.remove());
     }
 
+    const modeBtns = overlay.querySelectorAll('.sb-bsjp-mode-btn');
+    modeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.getAttribute('data-mode');
+        if (nextMode && nextMode !== activeBsjpMode) {
+          activeBsjpMode = nextMode;
+          renderBsjpModalContent(overlay, scanData);
+        }
+      });
+    });
+
     const tabBtns = overlay.querySelectorAll('.sb-bsjp-tab-btn');
     tabBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        activeBsjpModalTab = btn.getAttribute('data-tab');
+        setActiveBsjpTab(btn.getAttribute('data-tab'));
         renderBsjpModalContent(overlay, scanData);
       });
     });
@@ -2125,21 +2568,24 @@
     const syncBtn = overlay.querySelector('#sb-bsjp-btn-sync');
     if (syncBtn) {
       syncBtn.addEventListener('click', () => {
-        syncBsjpToGoogleSheets(scanData, syncBtn);
+        syncBsjpToGoogleSheets(scanData, syncBtn, activeBsjpMode);
       });
     }
 
     const copyBtn = overlay.querySelector('#sb-bsjp-btn-copy');
     if (copyBtn) {
       copyBtn.addEventListener('click', () => {
-        const candidates = scanData.bsjpCandidates || [];
+        const isLoserMode = activeBsjpMode === 'loser_foreign';
+        const candidates = isLoserMode
+          ? (scanData.loserForeignCandidates || [])
+          : (scanData.bsjpCandidates || []);
         if (candidates.length === 0) {
           showToast('⚠️ Belum ada kandidat yang lolos untuk disalin.');
           return;
         }
-        const text = formatAllBsjpCandidatesForCopy(candidates);
+        const text = formatAllBsjpCandidatesForCopy(candidates, activeBsjpMode);
         navigator.clipboard.writeText(text).then(() => {
-          showToast(`📋 Berhasil menyalin ${candidates.length} saham dalam format BSJP!`);
+          showToast(`📋 Berhasil menyalin ${candidates.length} saham (${isLoserMode ? 'Loser x Foreign' : 'BSJP Gainer'})!`);
         }).catch(() => {
           showToast(`📋 Format tersalin:\n${text}`);
         });
@@ -2151,9 +2597,12 @@
         e.stopPropagation();
         e.preventDefault();
         const sym = btn.getAttribute('data-symbol');
-        const item = (scanData.bsjpCandidates || []).find((c) => c.symbol === sym);
+        const list = activeBsjpMode === 'loser_foreign'
+          ? (scanData.loserForeignCandidates || [])
+          : (scanData.bsjpCandidates || []);
+        const item = list.find((c) => c.symbol === sym);
         if (item) {
-          const text = formatBsjpCandidateForCopy(item);
+          const text = formatBsjpCandidateForCopy(item, activeBsjpMode);
           navigator.clipboard.writeText(text).then(() => {
             showToast(`📋 Tersalin:\n${text}`);
           }).catch(() => {
@@ -2172,10 +2621,14 @@
       if (rescanBtn) rescanBtn.disabled = true;
 
       try {
-        const result = await runBsjpScreening((msg) => {
+        const result = await runActiveBsjpScreening((msg) => {
           if (progressText) progressText.textContent = msg;
         });
-        showToast(`🎉 Selesai! Ditemukan ${result.bsjpCandidates.length} saham lolos BSJP.`);
+        const countFound = activeBsjpMode === 'loser_foreign'
+          ? result.loserForeignCandidates.length
+          : result.bsjpCandidates.length;
+        const modeLabel = activeBsjpMode === 'loser_foreign' ? 'BSJP Loser x Foreign' : 'BSJP Gainer';
+        showToast(`🎉 Selesai! Ditemukan ${countFound} saham lolos ${modeLabel}.`);
         renderBsjpModalContent(overlay, result);
       } catch (err) {
         console.error(err);
@@ -2188,6 +2641,7 @@
     if (rescanBtn) rescanBtn.addEventListener('click', doScan);
     if (emptyRescanBtn) emptyRescanBtn.addEventListener('click', doScan);
 
+    // Filter Save / Reset: Mode 1 (BSJP Gainer)
     const saveCfgBtn = overlay.querySelector('#sb-bsjp-save-cfg-btn');
     if (saveCfgBtn) {
       saveCfgBtn.addEventListener('click', () => {
@@ -2202,8 +2656,8 @@
         BSJP_CONFIG.requireTopValue = reqVal;
 
         saveBsjpConfig();
-        showToast('✅ Pengaturan filter BSJP tersimpan! Memulai scan ulang...');
-        activeBsjpModalTab = 'bsjp';
+        showToast('✅ Pengaturan filter BSJP Gainer tersimpan! Memulai scan ulang...');
+        setActiveBsjpTab('bsjp');
         doScan();
       });
     }
@@ -2216,8 +2670,46 @@
         BSJP_CONFIG.topFreqLimit = 20;
         BSJP_CONFIG.requireTopValue = false;
         saveBsjpConfig();
-        showToast('↩️ Pengaturan BSJP telah direset ke default.');
-        activeBsjpModalTab = 'settings';
+        showToast('↩️ Pengaturan BSJP Gainer telah direset ke default.');
+        setActiveBsjpTab('settings');
+        renderBsjpModalContent(overlay, scanData);
+      });
+    }
+
+    // Filter Save / Reset: Mode 2 (BSJP Loser x Foreign Buy)
+    const saveLfCfgBtn = overlay.querySelector('#sb-bsjp-lf-save-cfg-btn');
+    if (saveLfCfgBtn) {
+      saveLfCfgBtn.addEventListener('click', () => {
+        const dropVal = parseFloat(overlay.querySelector('#cfg-lf-drop-pct').value);
+        const loserLimitVal = parseInt(overlay.querySelector('#cfg-lf-loser-limit').value, 10);
+        const foreignLimitVal = parseInt(overlay.querySelector('#cfg-lf-foreign-limit').value, 10);
+        const reqVol = overlay.querySelector('#cfg-lf-req-volume').checked;
+        const reqVal = overlay.querySelector('#cfg-lf-req-value').checked;
+
+        if (!isNaN(dropVal) && dropVal >= 0) BSJP_LOSER_FOREIGN_CONFIG.minLoserDropPct = dropVal;
+        if (!isNaN(loserLimitVal) && loserLimitVal >= 5) BSJP_LOSER_FOREIGN_CONFIG.topLoserLimit = loserLimitVal;
+        if (!isNaN(foreignLimitVal) && foreignLimitVal >= 5) BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit = foreignLimitVal;
+        BSJP_LOSER_FOREIGN_CONFIG.requireTopVolume = reqVol;
+        BSJP_LOSER_FOREIGN_CONFIG.requireTopValue = reqVal;
+
+        saveBsjpLoserForeignConfig();
+        showToast('✅ Pengaturan filter BSJP Loser x Foreign tersimpan! Memulai scan ulang...');
+        setActiveBsjpTab('bsjp');
+        doScan();
+      });
+    }
+
+    const resetLfCfgBtn = overlay.querySelector('#sb-bsjp-lf-reset-cfg-btn');
+    if (resetLfCfgBtn) {
+      resetLfCfgBtn.addEventListener('click', () => {
+        BSJP_LOSER_FOREIGN_CONFIG.minLoserDropPct = 2.0;
+        BSJP_LOSER_FOREIGN_CONFIG.topLoserLimit = 75;
+        BSJP_LOSER_FOREIGN_CONFIG.topForeignBuyLimit = 75;
+        BSJP_LOSER_FOREIGN_CONFIG.requireTopVolume = false;
+        BSJP_LOSER_FOREIGN_CONFIG.requireTopValue = false;
+        saveBsjpLoserForeignConfig();
+        showToast('↩️ Pengaturan BSJP Loser x Foreign telah direset ke default.');
+        setActiveBsjpTab('settings');
         renderBsjpModalContent(overlay, scanData);
       });
     }
