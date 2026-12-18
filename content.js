@@ -101,6 +101,25 @@
           <label for="sb-gsheet-input-url">Google Apps Script Web App URL:</label>
           <input type="text" id="sb-gsheet-input-url" placeholder="https://script.google.com/macros/s/.../exec" value="${currentUrl}" />
           <small>Pastikan berawalan <code>https://script.google.com/macros/s/</code> dan berakhiran <code>/exec</code></small>
+
+          <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 16px 0;" />
+
+          <div class="sb-update-section">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+              <strong>🔄 Update Ekstensi (GitHub)</strong>
+              <span id="sb-ext-version-badge" style="font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #edf2f7; color: #2d3748; font-weight: 700;">v${(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : '1.2.1'}</span>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+              <button type="button" class="sb-btn-secondary" id="sb-check-update-btn">🔍 Cek Update</button>
+              <a href="https://github.com/imronade/Stockbit-Screener-Movers-Saver/archive/refs/heads/main.zip" target="_blank" id="sb-download-update-link" class="sb-btn-primary" style="display: none; text-decoration: none;">⬇️ Download Update (.zip)</a>
+            </div>
+            <div id="sb-update-status" style="font-size: 12px; color: #4a5568; line-height: 1.4;">
+              Klik <strong>Cek Update</strong> untuk memeriksa versi terbaru di GitHub.
+            </div>
+            <small style="display: block; margin-top: 6px; color: #718096;">
+              Cara update: ekstrak ZIP &amp; timpa file di folder ekstensi lama (URL Spreadsheet tidak hilang), lalu klik <strong>Reload (🔄)</strong> di <code>chrome://extensions</code>.
+            </small>
+          </div>
         </div>
         <div class="sb-modal-footer">
           <button class="sb-btn-secondary" id="sb-modal-cancel-btn">Batal</button>
@@ -144,6 +163,58 @@
       showToast('✅ URL Google Spreadsheet berhasil disimpan!');
       closeModal();
     });
+
+    const checkUpdateBtn = overlay.querySelector('#sb-check-update-btn');
+    const downloadUpdateLink = overlay.querySelector('#sb-download-update-link');
+    const updateStatusEl = overlay.querySelector('#sb-update-status');
+
+    if (checkUpdateBtn && updateStatusEl) {
+      checkUpdateBtn.addEventListener('click', () => {
+        const runtimeApi = (typeof chrome !== 'undefined' && chrome.runtime) ? chrome.runtime : (typeof browser !== 'undefined' ? browser.runtime : null);
+        if (!runtimeApi || !runtimeApi.sendMessage) {
+          updateStatusEl.innerHTML = '⚠️ Ekstensi baru direload. Tekan F5 pada halaman Stockbit lalu coba lagi.';
+          updateStatusEl.style.color = '#e53e3e';
+          return;
+        }
+
+        checkUpdateBtn.disabled = true;
+        checkUpdateBtn.textContent = '⏳ Mengecek...';
+        updateStatusEl.textContent = 'Menghubungi GitHub...';
+        updateStatusEl.style.color = '#4a5568';
+
+        runtimeApi.sendMessage({ action: 'checkExtensionUpdate' }, (res) => {
+          checkUpdateBtn.disabled = false;
+          checkUpdateBtn.textContent = '🔍 Cek Update';
+
+          if (chrome.runtime && chrome.runtime.lastError) {
+            updateStatusEl.innerHTML = `❌ Gagal cek update: ${chrome.runtime.lastError.message}`;
+            updateStatusEl.style.color = '#e53e3e';
+            return;
+          }
+
+          if (!res || !res.success) {
+            updateStatusEl.innerHTML = `❌ Gagal mengecek GitHub: ${(res && res.error) || 'Koneksi bermasalah'}`;
+            updateStatusEl.style.color = '#e53e3e';
+            return;
+          }
+
+          if (res.hasUpdate) {
+            updateStatusEl.innerHTML = `🎉 <strong>Versi baru tersedia: v${res.latestVersion}</strong> (Anda memakai v${res.currentVersion}). Klik tombol Download di atas!`;
+            updateStatusEl.style.color = '#2f855a';
+            if (downloadUpdateLink) {
+              downloadUpdateLink.href = res.downloadUrl;
+              downloadUpdateLink.style.display = 'inline-flex';
+            }
+          } else {
+            updateStatusEl.innerHTML = `✅ Ekstensi Anda sudah versi terbaru (<strong>v${res.currentVersion}</strong>).`;
+            updateStatusEl.style.color = '#2f855a';
+            if (downloadUpdateLink) {
+              downloadUpdateLink.style.display = 'none';
+            }
+          }
+        });
+      });
+    }
   }
 
   // =========================================================================
