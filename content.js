@@ -2623,7 +2623,13 @@
         const nextMode = btn.getAttribute('data-mode');
         if (nextMode && nextMode !== activeBsjpMode) {
           activeBsjpMode = nextMode;
+          const needsAutoScan = (nextMode === 'loser_foreign' && !scanData.loserForeignTimestamp)
+            || (nextMode === 'gainer' && !scanData.timestamp);
           renderBsjpModalContent(overlay, scanData);
+          if (needsAutoScan) {
+            const nextRescanBtn = overlay.querySelector('#sb-bsjp-btn-rescan');
+            if (nextRescanBtn) nextRescanBtn.click();
+          }
         }
       });
     });
